@@ -55,8 +55,18 @@ export async function nodeAction({
   res: ServerResponse
 }): Promise<void> {
   const wantsJson = (req.headers.accept ?? '').includes('application/json')
+  // CSRF: an action runs with the visitor's cookies, so another site must not
+  // be able to auto-submit a form at it. `Sec-Fetch-Site` is set by the
+  // browser and can't be forged by page script; non-browser callers send none.
+  if (req.headers['sec-fetch-site'] === 'cross-site')
+    return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
   const pathname = new URL(req.url ?? '/', 'http://modulato.internal').pathname
-  const id = decodeURIComponent(pathname.slice(ACTION_PREFIX.length))
+  let id: string
+  try {
+    id = decodeURIComponent(pathname.slice(ACTION_PREFIX.length))
+  } catch {
+    return respondJson(res, 404, { ok: false, error: 'malformed action id' })
+  }
 
   const entry = actions.entries.find((e) => e.id === id)
   if (!entry) return respondJson(res, 404, { ok: false, error: `unknown action "${id}"` })
