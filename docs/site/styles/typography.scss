@@ -1,26 +1,29 @@
-// Shared typography — every text style on the site, as mixins. Pages
-// @use this file and @include; they never declare font properties
-// directly, so changing type here changes it everywhere.
+// The bridge between tokens/type.ts and the stylesheets. No numbers live
+// here — only `var()` reads of what Modulato renders from type.ts — so the
+// two cannot drift. Pages `@use` this file and `@include`; they never declare
+// font properties directly.
 
-@mixin title {
-  font-family: var(--font-sans);
-  font-weight: 900;
-  font-size: 40px;
-  letter-spacing: -0.03em;
-  line-height: 1;
+// Wear a named style. The last line stamps the style's name on the element,
+// which is how Tweak's Type Mode knows what you clicked.
+@mixin style($name) {
+  font-family: var(--type-#{$name}-family, inherit);
+  font-size: var(--type-#{$name}-size, inherit);
+  line-height: var(--type-#{$name}-leading, inherit);
+  letter-spacing: var(--type-#{$name}-tracking, inherit);
+  font-weight: var(--type-#{$name}-weight, inherit);
+  text-transform: var(--type-#{$name}-case, none);
+  text-wrap: var(--type-#{$name}-wrap, wrap);
+  --modulato-type: #{$name};
 }
 
-@mixin tagline {
-  font-family: var(--font-serif);
-  font-weight: 400;
-  font-size: 24px;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-}
-
-@mixin copy {
-  font-family: var(--font-sans);
-  font-weight: 400;
-  font-size: 14px;
-  line-height: 1.3;
-}
+@mixin title { @include style('title'); }
+@mixin tagline { @include style('tagline'); }
+@mixin copy { @include style('copy'); }
+@mixin display { @include style('display'); }
+@mixin heading { @include style('heading'); }
+@mixin subheading { @include style('subheading'); }
+@mixin lede { @include style('lede'); }
+@mixin body { @include style('body'); }
+@mixin small { @include style('small'); }
+@mixin label { @include style('label'); }
+@mixin code { @include style('code'); }

@@ -1,0 +1,178 @@
+@use '../styles/typography' as type;
+
+.type-demo {
+  position: relative;
+  min-height: 300px;
+  border-radius: 10px;
+  background: var(--bg);
+
+  &__page {
+    max-width: 420px;
+    padding: 28px 28px 32px;
+  }
+
+  // Inline font-size comes from the demo's own scale state.
+  [data-style] {
+    position: relative;
+    margin: 0 0 12px;
+    border-radius: 3px;
+    transition: font-size 0.35s cubic-bezier(0.16, 1, 0.3, 1), outline-color 0.2s;
+    outline: 1px dashed transparent;
+    outline-offset: 3px;
+  }
+
+  &__label {
+    @include type.label;
+    color: var(--muted);
+  }
+
+  &__headline {
+    @include type.heading;
+  }
+
+  &__body {
+    @include type.body;
+  }
+
+  // ── Type Mode on ───────────────────────────────────────────────────
+  &[data-on] {
+    [data-style] { cursor: pointer; }
+
+    [data-style]:hover,
+    [data-style][data-selected] {
+      outline-color: var(--fg);
+    }
+
+    [data-style][data-selected] { outline-style: solid; }
+
+    [data-style]:hover::before {
+      @include type.label;
+      content: attr(data-style);
+      position: absolute;
+      left: -3px;
+      top: -22px;
+      z-index: 1;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--fg);
+      color: var(--bg);
+      letter-spacing: 0.04em;
+      text-transform: none;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+  }
+
+  &__aa {
+    @include type.small;
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    width: 38px;
+    height: 38px;
+    border: 1px solid var(--rule);
+    border-radius: 50%;
+    background: var(--bg);
+    color: var(--fg);
+    cursor: pointer;
+    box-shadow: 0 4px 14px color-mix(in srgb, var(--fg) 10%, transparent);
+    transition: background 0.2s, color 0.2s, border-color 0.2s;
+
+    &[aria-pressed='true'] {
+      background: var(--fg);
+      border-color: var(--fg);
+      color: var(--bg);
+    }
+  }
+
+  // ── The card ───────────────────────────────────────────────────────
+  &__card {
+    position: absolute;
+    right: 14px;
+    top: 14px;
+    z-index: 2;
+    width: 236px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--bg);
+    box-shadow:
+      0 0 0 1px var(--rule),
+      0 12px 32px color-mix(in srgb, var(--fg) 12%, transparent);
+    animation: type-demo-card 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+
+    code {
+      @include type.code;
+      color: var(--muted);
+    }
+  }
+
+  &__card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+
+    strong { @include type.subheading; }
+  }
+
+  &__card-note {
+    @include type.small;
+    margin: 2px 0 0;
+    color: var(--muted);
+  }
+
+  &__size {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 12px 0 8px;
+
+    > button {
+      @include type.small;
+      width: 24px;
+      height: 24px;
+      flex: none;
+      border: 1px solid var(--rule);
+      border-radius: 50%;
+      background: none;
+      color: var(--fg);
+      cursor: pointer;
+
+      &:disabled { opacity: 0.3; cursor: default; }
+    }
+
+    ol {
+      display: flex;
+      flex: 1;
+      justify-content: space-between;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    ol button {
+      @include type.code;
+      padding: 1px 4px;
+      border: 0;
+      border-radius: 4px;
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+
+      &[data-active] { background: var(--fg); color: var(--bg); }
+    }
+  }
+
+  @media (max-width: 520px) {
+    &__card {
+      left: 14px;
+      right: 14px;
+      top: auto;
+      bottom: 62px;
+      width: auto;
+    }
+  }
+}
+
+@keyframes type-demo-card {
+  from { opacity: 0; transform: translateY(-6px); }
+}

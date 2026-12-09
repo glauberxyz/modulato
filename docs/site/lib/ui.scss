@@ -1,0 +1,177 @@
+@use '../styles/typography' as type;
+
+// Shared docs/landing furniture: code blocks, demo frames, controls.
+
+.ui-code {
+  position: relative;
+  margin: 24px 0;
+  border-radius: 10px;
+  background: var(--wash);
+  overflow: hidden;
+
+  &__file {
+    @include type.small;
+    padding: 10px 16px 0;
+    color: var(--muted);
+  }
+
+  pre {
+    margin: 0;
+    padding: 14px 16px 16px;
+    overflow-x: auto;
+  }
+
+  code {
+    @include type.code;
+    white-space: pre;
+  }
+
+  &__comment { color: var(--muted); }
+  &__string { color: color-mix(in srgb, var(--fg) 70%, var(--muted)); }
+  &__keyword { font-weight: 700; }
+
+  .ui-copy {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    opacity: 0;
+  }
+
+  &:hover .ui-copy,
+  .ui-copy:focus-visible,
+  .ui-copy[data-copied] { opacity: 1; }
+}
+
+.ui-copy {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.2s, opacity 0.2s;
+
+  &:hover, &[data-copied] { color: var(--fg); }
+}
+
+.ui-demo {
+  margin: 32px 0;
+
+  &__stage {
+    position: relative;
+    border-radius: 14px;
+    background: var(--wash);
+    padding: 24px;
+    overflow: hidden;
+  }
+
+  &__caption {
+    @include type.small;
+    margin-top: 10px;
+    color: var(--muted);
+  }
+}
+
+.ui-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-top: 20px;
+}
+
+.ui-slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+
+  &__label {
+    @include type.small;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  &__value {
+    @include type.code;
+    min-width: 4ch;
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type='range'] {
+    appearance: none;
+    width: 120px;
+    height: 18px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+
+    &::-webkit-slider-runnable-track {
+      height: 2px;
+      border-radius: 2px;
+      background: linear-gradient(to right, var(--fg) var(--fill, 50%), var(--rule) var(--fill, 50%));
+    }
+    &::-moz-range-track {
+      height: 2px;
+      border-radius: 2px;
+      background: linear-gradient(to right, var(--fg) var(--fill, 50%), var(--rule) var(--fill, 50%));
+    }
+    &::-webkit-slider-thumb {
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      margin-top: -5px;
+      border-radius: 50%;
+      background: var(--fg);
+      border: 0;
+    }
+    &::-moz-range-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--fg);
+      border: 0;
+    }
+  }
+}
+
+.ui-segmented {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg);
+
+  button {
+    @include type.small;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    transition: color 0.2s, background 0.2s;
+
+    &:hover { color: var(--fg); }
+    &[data-active] { background: var(--fg); color: var(--bg); }
+  }
+}
+
+.ui-button {
+  @include type.small;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--fg);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+
+  &:hover:not(:disabled) { background: var(--fg); color: var(--bg); }
+  &:disabled { opacity: 0.4; cursor: default; }
+}

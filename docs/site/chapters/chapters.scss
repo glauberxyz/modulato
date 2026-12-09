@@ -1,0 +1,70 @@
+@use '../styles/typography' as type;
+
+// One-off furniture used by a chapter or two.
+
+.chapter-ideas {
+  counter-reset: idea;
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 28px;
+
+  li {
+    counter-increment: idea;
+    position: relative;
+    padding: 16px 0 16px 40px;
+    border-top: 1px solid var(--rule);
+    margin: 0;
+
+    &::before {
+      @include type.label;
+      content: counter(idea, decimal-leading-zero);
+      position: absolute;
+      left: 0;
+      top: 20px;
+      color: var(--muted);
+    }
+
+    strong { font-weight: 900; }
+  }
+}
+
+.chapter-tabs {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 24px;
+
+  li {
+    padding: 10px 0;
+    border-top: 1px solid var(--rule);
+    margin: 0;
+  }
+
+  strong {
+    display: inline-block;
+    min-width: 108px;
+    font-weight: 900;
+  }
+}
+
+.chapter-command {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 24px;
+  padding: 10px 10px 10px 20px;
+  border: 1px dotted var(--fg);
+  border-radius: 999px;
+
+  code {
+    @include type.code;
+    background: none;
+    padding: 0;
+  }
+}
+
+kbd {
+  @include type.code;
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}

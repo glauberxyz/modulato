@@ -1,0 +1,225 @@
+@use '../styles/typography' as type;
+
+.tweak-demo {
+  container-type: inline-size;
+
+  &__grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  @container (min-width: 580px) {
+    &__grid {
+      grid-template-columns: 1fr 284px;
+    }
+  }
+
+  &__stage {
+    display: grid;
+    place-items: center;
+    min-height: 200px;
+    padding: 24px;
+    border-radius: 10px;
+    background: var(--bg);
+  }
+
+  &__headline {
+    @include type.heading;
+    margin: 0;
+    text-align: center;
+  }
+
+  // ── The panel ───────────────────────────────────────────────────────
+  &__panel {
+    padding: 12px 14px 12px;
+    border-radius: 10px;
+    background: var(--bg);
+    box-shadow:
+      0 0 0 1px var(--rule),
+      0 10px 30px color-mix(in srgb, var(--fg) 7%, transparent);
+  }
+
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+
+  &__brand {
+    @include type.small;
+    font-weight: 900;
+  }
+
+  &__actions {
+    display: flex;
+    gap: 4px;
+
+    button {
+      @include type.small;
+      padding: 2px 9px;
+      border: 1px solid var(--rule);
+      border-radius: 999px;
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+      transition: color 0.2s, border-color 0.2s, background 0.2s;
+
+      &:hover { color: var(--fg); border-color: var(--fg); }
+      &[data-on] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+    }
+  }
+
+  &__tabs {
+    display: flex;
+    gap: 14px;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--rule);
+
+    span {
+      @include type.small;
+      color: var(--muted);
+      opacity: 0.6;
+
+      &[data-active] { color: var(--fg); opacity: 1; }
+    }
+  }
+
+  &__group {
+    @include type.label;
+    margin: 0 0 6px;
+    color: var(--muted);
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+
+    .ui-slider {
+      flex: 1;
+    }
+
+    .ui-slider__label {
+      width: 62px;
+      color: var(--fg);
+    }
+
+    .ui-slider input[type='range'] {
+      flex: 1;
+      width: auto;
+      min-width: 60px;
+    }
+
+    .ui-slider__value {
+      min-width: 5ch;
+      text-align: right;
+    }
+  }
+
+  &__select {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+
+    span {
+      @include type.small;
+      width: 62px;
+    }
+
+    select {
+      @include type.code;
+      flex: 1;
+      min-width: 0;
+      padding: 3px 6px;
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--fg);
+    }
+  }
+
+  // The tweaked-row dot: click it to undo just that edit.
+  &__dot {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    cursor: pointer;
+    position: relative;
+    pointer-events: none;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 4px;
+      border-radius: 50%;
+      background: var(--fg);
+      transform: scale(0);
+      transition: transform 0.25s;
+    }
+
+    [data-changed] > & {
+      pointer-events: auto;
+
+      &::after { transform: scale(1); }
+      &:hover::after { background: var(--muted); }
+    }
+  }
+
+  &__foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--rule);
+  }
+
+  &__status {
+    @include type.small;
+    color: var(--muted);
+  }
+
+  &__save {
+    @include type.small;
+    padding: 4px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--fg);
+    color: var(--bg);
+    cursor: pointer;
+    transition: opacity 0.2s;
+
+    &:disabled { opacity: 0.25; cursor: default; }
+  }
+
+  // ── The file ────────────────────────────────────────────────────────
+  .ui-code.tweak-demo__code {
+    margin: 12px 0 0;
+    background: var(--bg);
+    transition: box-shadow 0.4s;
+
+    &[data-flash] { box-shadow: 0 0 0 1px var(--fg); }
+  }
+
+  &__modified { color: var(--fg); }
+
+  &__val {
+    border-radius: 3px;
+    transition: background 0.3s;
+
+    &[data-changed] {
+      background: var(--wash);
+      text-decoration: underline dotted;
+      text-underline-offset: 3px;
+    }
+  }
+}

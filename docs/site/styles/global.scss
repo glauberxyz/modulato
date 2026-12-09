@@ -1,16 +1,18 @@
-@use './tokens';
+@use './typography' as type;
 
 * { box-sizing: border-box; }
 
 html, body { margin: 0; padding: 0; }
 
 body {
+  @include type.body;
   background: var(--bg);
   color: var(--fg);
-  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   min-height: 100dvh;
 }
+
+::selection { background: var(--fg); color: var(--bg); }
 
 html.lenis, html.lenis body { height: auto; }
 .lenis.lenis-smooth { scroll-behavior: auto !important; }
