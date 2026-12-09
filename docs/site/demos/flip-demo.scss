@@ -1,0 +1,97 @@
+@use '../styles/typography' as type;
+
+.flip-demo {
+  &__body {
+    height: 320px;
+    padding: 18px;
+  }
+
+  &__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    button {
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+
+      &:hover .flip-demo__cover { filter: brightness(0.94); }
+    }
+  }
+
+  &__cover {
+    position: relative;
+    display: block;
+    aspect-ratio: 4 / 3;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--fg) var(--tone, 50%), var(--wash));
+    transform-origin: top left;
+    transition: filter 0.2s;
+    will-change: transform;
+
+    &--large {
+      aspect-ratio: auto;
+      height: 150px;
+    }
+  }
+
+  &__caption {
+    @include type.small;
+    display: block;
+    margin-top: 6px;
+  }
+
+  &__detail {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  &__meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-top: 4px;
+  }
+
+  &__title {
+    @include type.subheading;
+    margin: 0;
+  }
+
+  &__year {
+    @include type.small;
+    color: var(--muted);
+  }
+
+  &__line {
+    display: block;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--wash);
+
+    &--short { width: 60%; }
+  }
+
+  &__back {
+    @include type.small;
+    align-self: flex-start;
+    margin-top: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg);
+    cursor: pointer;
+
+    &:hover { color: var(--muted); }
+  }
+}

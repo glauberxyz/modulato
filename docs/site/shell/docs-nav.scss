@@ -1,0 +1,145 @@
+@use '../styles/typography' as type;
+
+// Fixed left column on desktop; a top bar with a chapter sheet on phones.
+// Pages are lifted to z-index 1 mid-transition, so the nav sits above that.
+.docs-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 10;
+  width: 232px;
+  display: flex;
+  flex-direction: column;
+  padding: 28px 0 0 32px;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s, visibility 0s 0.4s;
+
+  &[data-visible] {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.5s 0.15s, visibility 0s;
+  }
+
+  &__top {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding-bottom: 28px;
+  }
+
+  &__mark {
+    @include type.subheading;
+    color: var(--fg);
+    text-decoration: none;
+  }
+
+  &__docs {
+    @include type.small;
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  &__toggle {
+    display: none;
+  }
+
+  &__list {
+    position: relative;
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 24px 40px 12px;
+    margin-left: -12px;
+    scrollbar-width: none;
+  }
+
+  &__bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 2px;
+    height: 20px;
+    border-radius: 2px;
+    background: var(--fg);
+    opacity: 0;
+  }
+
+  &__group {
+    margin-bottom: 22px;
+
+    ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    a {
+      @include type.small;
+      display: block;
+      padding: 3px 0;
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.25s;
+
+      &:hover,
+      &[aria-current] {
+        color: var(--fg);
+      }
+    }
+
+    &--out {
+      padding-top: 18px;
+      border-top: 1px solid var(--rule);
+    }
+  }
+
+  &__group-name {
+    @include type.label;
+    margin: 0 0 6px;
+    color: var(--fg);
+  }
+
+  @media (max-width: 959px) {
+    right: 0;
+    bottom: auto;
+    width: auto;
+    padding: 0;
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(12px);
+
+    &__top {
+      align-items: center;
+      height: 56px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    &__toggle {
+      display: grid;
+      place-items: center;
+      margin-left: auto;
+      width: 36px;
+      height: 36px;
+      border: 0;
+      background: none;
+      color: var(--fg);
+      cursor: pointer;
+    }
+
+    &__list {
+      display: none;
+      max-height: calc(100dvh - 56px);
+      margin: 0;
+      padding: 24px 20px 40px 32px;
+    }
+
+    &[data-open] &__list {
+      display: block;
+    }
+
+    &__bar {
+      left: 20px;
+    }
+  }
+}

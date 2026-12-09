@@ -1,0 +1,46 @@
+@use '../styles/typography' as type;
+
+.mini-browser {
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--rule);
+  overflow: hidden;
+
+  &__bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 32px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  &__dots {
+    display: flex;
+    gap: 5px;
+
+    i {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--rule);
+    }
+  }
+
+  &__url {
+    @include type.code;
+    flex: 1;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: var(--wash);
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &__body {
+    position: relative;
+    overflow: hidden;
+  }
+}

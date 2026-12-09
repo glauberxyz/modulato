@@ -16,6 +16,7 @@ Start a project:
 
 ## Docs
 
+- [Docs](https://modulato.org/docs): short, interactive chapters for people — start here if you are reading in a browser
 - [Complete reference](https://modulato.org/llms-full.txt): the entire framework — conventions, hooks, motion tokens, transitions, content, server actions, CLI, MCP, deploy — in one file (MODULATO.md; also copied into every scaffolded project)
 
 ## Links

@@ -1,0 +1,67 @@
+@use '../styles/typography' as type;
+
+.fluid-type-demo {
+  // The sample wears the display style; only its size is the demo's.
+  &__sample {
+    @include type.display;
+    height: 128px;
+    display: flex;
+    align-items: flex-end;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  &__readout {
+    @include type.small;
+    margin-top: 12px;
+    color: var(--muted);
+
+    strong {
+      color: var(--fg);
+      font-weight: 400;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  &__graph {
+    display: block;
+    width: 100%;
+    max-width: 360px;
+    margin: 16px 0 4px;
+    overflow: visible;
+
+    text {
+      fill: var(--muted);
+    }
+  }
+
+  &__guide {
+    stroke: var(--rule);
+    stroke-width: 1;
+    stroke-dasharray: 2 3;
+  }
+
+  &__line {
+    fill: none;
+    stroke: var(--fg);
+    stroke-width: 1.5;
+  }
+
+  &__dot {
+    fill: var(--fg);
+  }
+
+  &__code {
+    @include type.code;
+    margin-top: 12px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--bg);
+    overflow-wrap: anywhere;
+  }
+
+  &__key,
+  &__arrow {
+    color: var(--muted);
+  }
+}
