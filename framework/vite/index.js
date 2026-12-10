@@ -155,10 +155,25 @@ function tokenFile(root, name) {
 
 /** Is this absolute path the site's `<name>.ts`, in either spelling? */
 function isTokenFile(root, name, file) {
-  return (
-    file === path.resolve(root, 'tokens', `${name}.ts`) ||
-    file === path.resolve(root, `${name}.ts`)
-  )
+  const f = vite.normalizePath(file)
+  return f === abs(root, 'tokens', `${name}.ts`) || f === abs(root, `${name}.ts`)
+}
+
+/**
+ * An absolute path in the form Vite gives module ids and `config.root`:
+ * forward slashes on EVERY platform. `path.resolve` answers with backslashes
+ * on Windows, so a plain `id.startsWith(pagesDir)` was never true there —
+ * server.ts reached the client build as written, and styles.scss and token
+ * registration silently never applied. Every path compared against an id
+ * goes through this; Node's fs and path accept the forward form everywhere.
+ */
+function abs(...segments) {
+  return vite.normalizePath(path.resolve(...segments))
+}
+
+/** `file` is inside `dir` (both normalized) — not merely sharing a prefix. */
+function isUnder(file, dir) {
+  return file.startsWith(`${dir}/`)
 }
 
 /**
@@ -262,9 +277,9 @@ export default function modulato(options = {}) {
 
     configResolved(config) {
       root = config.root
-      pagesDir = path.resolve(root, options.pagesDir ?? 'pages')
-      transitionsDir = path.resolve(root, options.transitionsDir ?? 'transitions')
-      behaviorsDir = path.resolve(root, options.behaviorsDir ?? 'behaviors')
+      pagesDir = abs(root, options.pagesDir ?? 'pages')
+      transitionsDir = abs(root, options.transitionsDir ?? 'transitions')
+      behaviorsDir = abs(root, options.behaviorsDir ?? 'behaviors')
       isSsrBuild = config.command === 'build' && !!config.build.ssr
       isServe = config.command === 'serve'
     },
@@ -447,11 +462,18 @@ export default function modulato(options = {}) {
       // replaced with URL-only stubs (handler code and secrets never ship);
       // on the SERVER the real exports are decorated with their URLs so
       // SSR-rendered forms carry a working action attribute (no-JS support).
-      if (file.startsWith(pagesDir) && file.endsWith(`${path.sep}server.ts`)) {
+      if (isUnder(file, pagesDir) && file.endsWith('/server.ts')) {
         const route = path
           .relative(pagesDir, path.dirname(file))
           .split(path.sep)
           .join('/')
+        const stray = nonActionExports(code)
+        if (stray.length)
+          throw new Error(
+            `[modulato] pages/${route}/server.ts may only export actions (\`export const name = action(...)\`) and types — found ${stray
+              .map((line) => `\`${line}\``)
+              .join(', ')}. Every export here is swapped for an action stub in the browser, so anything else arrives there as the wrong value. Move it to another module and import it.`,
+          )
         const exports = scanActionExports(code)
         if (options?.ssr) {
           const decorations = exports
@@ -494,7 +516,7 @@ export default function modulato(options = {}) {
       if (
         isServe &&
         options.sourceAttribute !== false &&
-        file.startsWith(root) &&
+        isUnder(file, root) &&
         !file.includes('node_modules') &&
         code.includes('react/jsx-dev-runtime')
       ) {
@@ -518,9 +540,9 @@ export default function modulato(options = {}) {
       // object, so file edits reach mounted animations without a reload.
       if (
         isServe &&
-        file.startsWith(root) &&
+        isUnder(file, root) &&
         !file.includes('node_modules') &&
-        (file.endsWith(`${path.sep}motion.ts`) || file.endsWith('.motion.ts'))
+        (file.endsWith('/motion.ts') || file.endsWith('.motion.ts'))
       ) {
         const rel = `/${path.relative(root, file).split(path.sep).join('/')}`
         return {
@@ -587,8 +609,8 @@ export default function modulato(options = {}) {
       // `undefined` means "unchanged", which would throw away a jsx-dev-runtime
       // rewrite made above. Hand back the code whenever it actually moved.
       const rewritten = code === original ? undefined : { code, map: null }
-      if (!file.startsWith(pagesDir) || !file.endsWith(`${path.sep}page.tsx`)) return rewritten
-      const styles = path.join(path.dirname(file), 'styles.scss')
+      if (!isUnder(file, pagesDir) || !file.endsWith('/page.tsx')) return rewritten
+      const styles = `${path.posix.dirname(file)}/styles.scss`
       if (!fs.existsSync(styles)) return rewritten
       return { code: `import ${JSON.stringify(styles)}\n${code}`, map: null }
     },
@@ -597,20 +619,23 @@ export default function modulato(options = {}) {
       // New/removed pages, transitions, intros or behaviors invalidate their
       // manifest. The root intro.ts also invalidates the server entry (its
       // presence decides how much of the app the intro hide-style covers).
-      const onFileChange = (file) => {
-        const virtualIds = file.startsWith(pagesDir)
+      // The watcher reports native paths (backslashes on Windows): normalize
+      // before comparing against the normalized dirs.
+      const onFileChange = (raw) => {
+        const file = vite.normalizePath(raw)
+        const virtualIds = isUnder(file, pagesDir)
           ? [VIRTUAL.manifest, VIRTUAL.intros, VIRTUAL.actions]
-          : file.startsWith(transitionsDir)
+          : isUnder(file, transitionsDir)
             ? [VIRTUAL.transitions]
-            : file.startsWith(behaviorsDir)
+            : isUnder(file, behaviorsDir)
               ? [VIRTUAL.behaviors]
-              : file === path.resolve(root, 'intro.ts')
+              : file === abs(root, 'intro.ts')
                 ? [VIRTUAL.intros, VIRTUAL.serverEntry]
                 : isTokenFile(root, 'type', file)
                   ? [VIRTUAL.typography]
                   : isTokenFile(root, 'color', file)
                     ? [VIRTUAL.palette]
-                    : file === path.resolve(root, CONTENT_SNAPSHOT)
+                    : file === abs(root, CONTENT_SNAPSHOT)
                       ? [VIRTUAL.content]
                       : []
         if (!virtualIds.length) return
@@ -626,9 +651,10 @@ export default function modulato(options = {}) {
       // Re-running `modulato content` rewrites the snapshot in place, and
       // config edits change the breakpoints/eases the client derives from it.
       server.watcher.add(path.resolve(root, CONTENT_SNAPSHOT))
-      server.watcher.on('change', (file) => {
-        if (file === path.resolve(root, CONTENT_SNAPSHOT)) onFileChange(file)
-        if (file === path.resolve(root, 'modulato.config.ts')) {
+      server.watcher.on('change', (raw) => {
+        const file = vite.normalizePath(raw)
+        if (file === abs(root, CONTENT_SNAPSHOT)) onFileChange(file)
+        if (file === abs(root, 'modulato.config.ts')) {
           // clientEntry too: whether it imports the ease registrar depends on
           // the config declaring any.
           for (const virtual of [VIRTUAL.breakpoints, VIRTUAL.eases, VIRTUAL.clientEntry]) {
@@ -724,8 +750,8 @@ export default function modulato(options = {}) {
             let withCss = html
             if (routeId !== undefined) {
               const css = await collectDevCss(server, [
-                path.resolve(root, 'app.tsx'),
-                path.join(pagesDir, routeId, 'page.tsx'),
+                abs(root, 'app.tsx'),
+                abs(pagesDir, routeId, 'page.tsx'),
               ])
               if (css) withCss = html.replace('</head>', `${css}</head>`)
             }
@@ -863,6 +889,22 @@ function encodeRouteId(id) {
  */
 function scanActionExports(code) {
   return [...code.matchAll(/^export\s+const\s+([A-Za-z_$][\w$]*)\s*=/gm)].map((m) => m[1])
+}
+
+/**
+ * The `export` lines of a server.ts that are not actions or types — the
+ * contract every export there is held to, because the client build replaces
+ * them ALL with action stubs. Same rule as `modulato check` (check.mjs).
+ */
+function nonActionExports(code) {
+  return [...code.matchAll(/^export\b.*$/gm)]
+    .map((m) => m[0].trim())
+    .filter(
+      (line) =>
+        !/^export\s+const\s+[A-Za-z_$][\w$]*\s*=\s*action\s*(?:<[^>]*>)?\s*\(/.test(line) &&
+        !/^export\s+(?:type|interface|declare)\b/.test(line),
+    )
+    .map((line) => (line.length > 60 ? `${line.slice(0, 57)}...` : line))
 }
 
 /** Route ids can't contain `__` (folder names are [a-z0-9-] + brackets). */

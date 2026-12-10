@@ -75,3 +75,29 @@ jobs:
           npm run sync:docs
           git diff --exit-code -- framework/create/MODULATO.md docs/site/public/llms-full.txt \
             || { echo '::error::docs/MODULATO.md changed without `npm run sync:docs` — run it and commit the result'; exit 1; }
+
+  # The build on every OS a site author might run it on. Path handling is
+  # platform-specific in ways a Linux-only check cannot see: on Windows the
+  # plugin once compared forward-slash module ids against backslash paths,
+  # and the build SUCCEEDED while shipping server.ts to the browser. So this
+  # reads the output rather than trusting the exit code — see the script.
+  build-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm install -g npm@11
+
+      - run: npm ci
+
+      - name: Build output (server.ts stubbed, styles injected)
+        run: node scripts/verify-build.mjs

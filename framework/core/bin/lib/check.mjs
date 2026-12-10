@@ -627,6 +627,31 @@ function checkTokensFolder(root, warn) {
 }
 
 /**
+ * server.ts may export only actions and types: the client build swaps EVERY
+ * export for an action stub, so a shared constant would arrive in the browser
+ * as an object. The build fails on this too (@modulato/vite); here it is
+ * caught before one is run. Same rule as `nonActionExports` there.
+ */
+function checkServerExports(root, error) {
+  for (const route of scanRoutes(root)) {
+    const abs = path.join(route.dir, 'server.ts')
+    if (!fs.existsSync(abs)) continue
+    const stray = [...fs.readFileSync(abs, 'utf8').matchAll(/^export\b.*$/gm)]
+      .map((m) => m[0].trim())
+      .filter(
+        (line) =>
+          !/^export\s+const\s+[A-Za-z_$][\w$]*\s*=\s*action\s*(?:<[^>]*>)?\s*\(/.test(line) &&
+          !/^export\s+(?:type|interface|declare)\b/.test(line),
+      )
+    for (const line of stray)
+      error(
+        `pages/${route.id}/server.ts`,
+        `\`${line.length > 60 ? `${line.slice(0, 57)}...` : line}\` is not an action — server.ts may only export \`export const name = action(...)\` and types, because the browser build replaces every export with an action stub. Move it to another module and import it.`,
+      )
+  }
+}
+
+/**
  * Validate the project's contracts. Every message says how to fix the
  * problem — errors teach, they don't just point.
  */
@@ -740,6 +765,7 @@ export function check(root) {
   checkEases(root, error)
   checkMotionKeywords(root, warn)
   checkLoaderRequest(root, error)
+  checkServerExports(root, error)
   checkTypography(root, error, warn)
   checkStyleguide(root, warn)
   checkTokensFolder(root, warn)

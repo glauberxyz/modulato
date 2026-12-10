@@ -324,11 +324,28 @@ function progress(rect: Rect, from: DOMRect, to: DOMRect): number {
   return Math.min(1, Math.max(0, (best[0] - best[1]) / span))
 }
 
+// The stage being built, if any. See createStage.
+let building: Promise<unknown> = Promise.resolve()
+
 /**
  * The stage: one canvas over the whole viewport that draws every plane on
  * the page, wherever its element is this frame. One per site, in the shell.
+ *
+ * Builds run ONE AT A TIME. `active` is only set once the GPU has resolved, so
+ * two overlapping builds — StrictMode's mount/unmount/mount, a remount while
+ * the first is still asking for a device — both used to pass the check. They
+ * share the canvas's one context, so disposing the loser unconfigured the
+ * winner's, and whichever resolved second overwrote `active`. Queued, the
+ * first is built and (if its owner already left) disposed before the next
+ * one looks.
  */
-export async function createStage(canvas: HTMLCanvasElement, options: StageOptions = {}): Promise<Stage | null> {
+export function createStage(canvas: HTMLCanvasElement, options: StageOptions = {}): Promise<Stage | null> {
+  const run = building.then(() => buildStage(canvas, options))
+  building = run.catch(() => null)
+  return run
+}
+
+async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Promise<Stage | null> {
   if (active) {
     warnOnce('a second <GpuStage> mounted — only the first draws planes.')
     return null
@@ -695,5 +712,19 @@ export async function createStage(canvas: HTMLCanvasElement, options: StageOptio
   }
   active = stage
   for (const record of records) stage.attach(record)
+  // A lost GPU (driver reset, context eviction) draws nothing ever again,
+  // while every plane's DOM element is still hidden behind `opacity(0)`.
+  // Standing down detaches them all, which puts the elements back: the page
+  // looks as it would with no GPU at all, instead of losing its images.
+  void gpu.lost.then(() => {
+    if (active !== stage) return
+    warnOnce('the GPU was lost — planes fall back to their DOM elements until reload.')
+    try {
+      stage.dispose()
+    } catch {
+      // A dead device can throw on release; the detach above is what matters.
+      if (active === stage) active = null
+    }
+  })
   return stage
 }
