@@ -1,6 +1,6 @@
 {
   "name": "@modulato/mcp",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "MCP server for Modulato projects: routes, contracts, scaffolds and live motion tokens for agents.",
   "license": "MIT",
   "homepage": "https://github.com/glauberxyz/modulato#readme",
@@ -21,8 +21,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@modulato/tweak": "^0.10.0",
-    "modulato": ">=0.14.0",
+    "@modulato/tweak": "^0.10.1",
+    "modulato": ">=0.16.0",
     "zod": "^4.6.7"
   },
   "repository": {
