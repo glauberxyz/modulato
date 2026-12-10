@@ -1,5 +1,23 @@
 # modulato
 
+## 0.16.1
+
+### Patch Changes
+
+- 33c1856: Security and bug sweep.
+
+  - `navigate()` refuses non-http(s) URLs (`javascript:`, `data:`) and does a plain page load for other origins, instead of dropping the origin.
+  - A failed `boot()` (chunk import, behavior, no route) no longer leaves the server-rendered page hidden.
+  - An interrupted transition no longer makes the outgoing page jump to its top or records the wrong scroll position; a same-page link or Back while a page is still loading cancels that load; transitions get the trigger they were started with.
+  - `cookies.delete()` adds `Secure` for `__Host-`/`__Secure-`/partitioned cookies and accepts `partitioned`; the cookie parser keeps the first of duplicate names and has no prototype.
+  - A comma-joined `X-Forwarded-Proto`/`X-Forwarded-Host` no longer 500s every request.
+  - Dev endpoints refuse `Sec-Fetch-Site: same-site` too (other localhost ports).
+  - Tweak token writes reject `__proto__`/`constructor`/`prototype` path segments (prototype pollution in the dev server).
+  - Renaming a color ignores keys in comments and also rewrites `var(--old)` aliases inside `color.ts`.
+  - Windows: Tweak save, open-in-editor, rename-color and `type.ts`/`color.ts` registration now work.
+  - `?sdf`/`?points`: a `viewBox` with surrounding whitespace parses; `spread` below 0.5 no longer yields an all-black field.
+  - Scaffolded `preview.mjs` no longer crashes on a malformed `%` escape.
+
 ## 0.16.0
 
 ### Minor Changes
