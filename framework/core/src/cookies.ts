@@ -18,6 +18,7 @@ export interface CookieOptions {
   httpOnly?: boolean
   /** HTTPS only. */
   secure?: boolean
+  /** Defaults to `'lax'` — what Chrome assumes anyway, made explicit for the browsers that don't. */
   sameSite?: 'strict' | 'lax' | 'none'
   /** CHIPS — partitioned by top-level site. Requires `secure`. */
   partitioned?: boolean

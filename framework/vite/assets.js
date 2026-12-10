@@ -98,6 +98,7 @@ function flattenPath(d, step) {
   // follows — `a1 1 0 01 10 10` is flags 0 and 1, then 10. Take one character.
   const nextFlag = () => {
     const t = tokens[i]
+    if (t === undefined) throw new Error('[modulato] path data ends inside an arc command')
     if (t.length > 1 && (t[0] === '0' || t[0] === '1')) {
       tokens[i] = t.slice(1)
       return t[0] === '1'
@@ -150,6 +151,10 @@ function flattenPath(d, step) {
       contours.push(current)
     }
     if (C === 'Z') {
+      // Z takes no numbers, and consumes none — a number after it would leave
+      // `command` at Z forever and hang the build.
+      if (isNumber())
+        throw new Error(`[modulato] path data has numbers after \`${command}\`: "${tokens[i]}"`)
       current.closed = true
       x = startX
       y = startY

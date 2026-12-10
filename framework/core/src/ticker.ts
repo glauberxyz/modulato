@@ -12,7 +12,16 @@ function loop(time: number) {
   }
   const delta = last ? time - last : 0
   last = time
-  for (const callback of Array.from(callbacks)) callback(time, delta)
+  // One throwing subscriber must not stop the loop: `rafId` would stay set, so
+  // `add` never restarts it, and every page's Lenis and the GPU stage freeze
+  // until reload. Report and carry on.
+  for (const callback of Array.from(callbacks)) {
+    try {
+      callback(time, delta)
+    } catch (error) {
+      console.error('[modulato] ticker callback threw', error)
+    }
+  }
   rafId = requestAnimationFrame(loop)
 }
 

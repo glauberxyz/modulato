@@ -67,8 +67,10 @@ export function serializeCookie(
   if (options.httpOnly) parts.push('HttpOnly')
   if (options.secure) parts.push('Secure')
   if (options.partitioned) parts.push('Partitioned')
-  if (options.sameSite)
-    parts.push(`SameSite=${options.sameSite[0].toUpperCase()}${options.sameSite.slice(1)}`)
+  // Default Lax: without it, Safari and Firefox send the cookie on a
+  // cross-site form POST — the CSRF the action endpoint also guards against.
+  const sameSite = options.sameSite ?? 'lax'
+  parts.push(`SameSite=${sameSite[0].toUpperCase()}${sameSite.slice(1)}`)
   return parts.join('; ')
 }
 

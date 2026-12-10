@@ -64,9 +64,18 @@ function renderMetas(metas: HeadMeta[] = []): string {
   return metas.map((m) => `<meta${attrs(m)} />\n`).join('')
 }
 
+/**
+ * A script body can't be HTML-escaped (that would change the JS/JSON), but it
+ * must not be able to END the tag: the documented JSON-LD pattern is
+ * `JSON.stringify(cmsData)`, which leaves `</script>` in a title intact — a
+ * stored XSS. `<\/` and `<\!--` mean the same thing inside JS strings and JSON.
+ */
+const scriptBody = (text: string) =>
+  text.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
+
 function renderScripts(scripts: HeadScript[] = []): string {
   return scripts
-    .map((s) => `<script${attrs(s, ['children'])}>${s.children ?? ''}</script>\n`)
+    .map((s) => `<script${attrs(s, ['children'])}>${scriptBody(s.children ?? '')}</script>\n`)
     .join('')
 }
 

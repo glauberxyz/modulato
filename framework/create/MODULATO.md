@@ -1174,6 +1174,11 @@ export const whoami = action(async ({ cookies, request }) => ({
   with your writes applied over them.
 - `path` defaults to `/`. Without that a cookie set by an action would be
   scoped to `/__modulato/action/…` and invisible to every page.
+- `sameSite` defaults to `'lax'`, so a cookie isn't sent on another site's
+  form POST. Pass `'none'` (with `secure: true`) for a cookie that must cross sites.
+- An action refuses a browser request made from another site (403). A cross-site
+  form can't run it with the visitor's cookies. Server-to-server callers are
+  unaffected.
 - `form` is the request body already parsed. `request` still has its body
   unread if you want it another way.
 

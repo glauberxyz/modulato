@@ -7,7 +7,13 @@ function readBody(req) {
     let data = ''
     req.on('data', (chunk) => {
       data += chunk
-      if (data.length > 1_000_000) reject(new Error('payload too large'))
+      // Stop reading, not just reject: otherwise the rest of an oversized body
+      // keeps streaming into `data` after the promise has already failed.
+      if (data.length > 1_000_000) {
+        reject(new Error('payload too large'))
+        req.pause()
+        req.removeAllListeners('data')
+      }
     })
     req.on('end', () => resolve(data))
     req.on('error', reject)

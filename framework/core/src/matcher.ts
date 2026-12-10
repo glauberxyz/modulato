@@ -16,7 +16,14 @@ export interface RouteMatch {
 }
 
 export function matchRoute(routes: RouteDef[], pathname: string): RouteMatch | null {
-  const segs = pathname.split('/').filter(Boolean).map(decodeURIComponent)
+  // A malformed escape (`/work/%E0%A4%A`) is a URL no route can match — a 404,
+  // not the 500 an uncaught URIError would make it.
+  let segs: string[]
+  try {
+    segs = pathname.split('/').filter(Boolean).map(decodeURIComponent)
+  } catch {
+    return null
+  }
   const candidates = routes
     .map((route) => ({ route, pattern: toPattern(route.id) }))
     .filter(({ pattern }) => pattern.length === segs.length)

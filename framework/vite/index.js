@@ -33,6 +33,25 @@ function resolvable(dep) {
   }
 }
 
+/**
+ * Refuse a dev-tool request another website made from the developer's browser.
+ *
+ * CORS does not cover this: a `text/plain` POST is a "simple" request, sent
+ * without a preflight, so any page open in another tab could rewrite token
+ * files or rename colors across the project — CORS only stops it READING the
+ * answer. `Sec-Fetch-Site` is set by the browser and cannot be forged by page
+ * script; the Tweak overlay's own fetches say `same-origin`, and Node callers
+ * (@modulato/mcp, curl) send no header at all, so both pass. Not an Origin/Host
+ * comparison, because a dev proxy (portless) can rewrite Host.
+ */
+function refuseCrossSite(req, res) {
+  if (req.headers['sec-fetch-site'] !== 'cross-site') return false
+  res.statusCode = 403
+  res.setHeader('content-type', 'application/json')
+  res.end('{"ok":false,"error":"cross-site request refused"}')
+  return true
+}
+
 const VIRTUAL = {
   manifest: 'virtual:modulato/manifest',
   transitions: 'virtual:modulato/transitions',
@@ -625,6 +644,7 @@ export default function modulato(options = {}) {
       // listens and replays intros/motions or sets the playback speed.
       server.middlewares.use('/__modulato/replay', (req, res, next) => {
         if (req.method !== 'POST') return next()
+        if (refuseCrossSite(req, res)) return
         let raw = ''
         req.on('data', (chunk) => {
           raw += chunk
@@ -652,6 +672,7 @@ export default function modulato(options = {}) {
         const mount = (route, pick) => {
           let handler
           server.middlewares.use(route, (req, res, next) => {
+            if (refuseCrossSite(req, res)) return
             handler ??= import('@modulato/tweak/middleware').then((m) => pick(m)(root))
             handler.then((h) => h(req, res, next)).catch(next)
           })

@@ -20,10 +20,10 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@modulato/tweak": "^0.10.0",
     "modulato": ">=0.14.0",
-    "zod": "^3.24.0"
+    "zod": "^4.6.7"
   },
   "repository": {
     "type": "git",
