@@ -1,7 +1,7 @@
 import { type BackendImpl, DEV, type PassInfo, type Surface } from './common'
 import type { Backend, Gpu, GpuOptions } from './types'
 import { createWebGL2 } from './webgl2'
-import { createWebGPU, gpuNavigator } from './webgpu'
+import { createWebGPU, gpuNavigator, requestDevice } from './webgpu'
 
 export interface SurfaceInfo {
   backend: Backend
@@ -123,6 +123,18 @@ export async function createGpu(canvas: HTMLCanvasElement, options: GpuOptions =
 
   const b = impl
   const chosen = backend
+  // WebGL2 announces a loss on the canvas; WebGPU on the one shared device
+  // (the same promise `requestDevice` handed this surface). Never default-
+  // prevented, so a lost WebGL context stays lost instead of coming back
+  // empty under code that does not know to rebuild.
+  const lost: Promise<void> =
+    chosen === 'webgl2'
+      ? new Promise((resolve) =>
+          canvas.addEventListener('webglcontextlost', () => resolve(), { once: true }),
+        )
+      : requestDevice().then((device) =>
+          device ? device.lost.then(() => undefined) : new Promise<void>(() => {}),
+        )
   // The size can change between the probe and the first draw — a ResizeObserver
   // marks it, the next draw applies it.
   const observer = new ResizeObserver(() => {
@@ -152,6 +164,7 @@ export async function createGpu(canvas: HTMLCanvasElement, options: GpuOptions =
   return {
     backend: chosen,
     canvas,
+    lost,
     get width() {
       return surface.width
     },

@@ -2,7 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { scanRoutes, slugRouteId, toPattern } from './scan.mjs'
 
-const SEGMENT = /^([a-z0-9-]+|\[[a-z0-9-]+\])$/
+// Dash-separated words, no empty ones: `foo--bar` or `-foo` would leave an
+// empty word for the component name to capitalise.
+const SEGMENT = /^([a-z0-9]+(?:-[a-z0-9]+)*|\[[a-z0-9]+(?:-[a-z0-9]+)*\])$/
 
 class ScaffoldError extends Error {}
 
@@ -14,7 +16,7 @@ function validateRouteId(routeId) {
   const segments = routeId.split('/')
   if (!segments.every((seg) => SEGMENT.test(seg)))
     fail(
-      `invalid route "${routeId}" — segments are lowercase [a-z0-9-], params in brackets: archive/[slug]`,
+      `invalid route "${routeId}" — segments are lowercase [a-z0-9] words joined by single dashes, params in brackets: archive/[slug]`,
     )
   return segments
 }
@@ -24,12 +26,18 @@ function names(routeId) {
   const clean = routeId
     .split('/')
     .map((seg) => (seg.startsWith('[') ? seg.slice(1, -1) : seg))
-  const className = clean.join('-')
-  const component = clean
-    .flatMap((seg) => seg.split('-'))
-    .map((word) => word[0].toUpperCase() + word.slice(1))
-    .join('')
-  const title = className[0].toUpperCase() + className.slice(1).replaceAll('-', ' ')
+  const joined = clean.join('-')
+  // Neither an identifier nor a CSS class may start with a digit — `404`
+  // scaffolds `Page404` and `.page-404`, which both compile.
+  const digit = /^[0-9]/.test(joined)
+  const className = digit ? `page-${joined}` : joined
+  const component =
+    (digit ? 'Page' : '') +
+    clean
+      .flatMap((seg) => seg.split('-'))
+      .map((word) => word[0].toUpperCase() + word.slice(1))
+      .join('')
+  const title = joined[0].toUpperCase() + joined.slice(1).replaceAll('-', ' ')
   return { className, component, title }
 }
 

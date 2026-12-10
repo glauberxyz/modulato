@@ -184,6 +184,13 @@ export interface Gpu {
    * `if (key === lastKey && !gpu.dirty) return`.
    */
   readonly dirty: boolean
+  /**
+   * Resolves if the browser takes the GPU away — a driver reset, or too many
+   * WebGL contexts on the page. Every call is a silent no-op after it, so show
+   * your fallback (or rebuild with a new surface). `<GpuStage>` handles this
+   * itself: its planes go back to being DOM elements.
+   */
+  readonly lost: Promise<void>
   pass(options: PassOptions): Promise<Pass>
   texture(source: TextureSource, options?: TextureOptions): Texture
   target(options?: TargetOptions): Target

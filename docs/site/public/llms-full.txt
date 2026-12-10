@@ -110,6 +110,10 @@ export default function Home({ featured }: { featured: Project[] }) {
   what `styles.scss` scopes to.
 - Links are plain `<a href>` — the router intercepts same-origin clicks.
   Opt out with `data-native`. Back/forward and scroll restoration just work.
+- A link that only changes the query on the page you're on (`?page=2`,
+  `?tab=team`) is a SHALLOW update, like `useSearchParam`: the URL changes,
+  query readers re-render, and the page keeps its scroll and stays mounted.
+  A `#fragment` lands on that element, on the same page or after a transition.
 - Props come from the loader in `config.ts`.
 
 ```ts
@@ -1133,7 +1137,11 @@ function Form() {
 The form renders a real `action=` URL — without JS it still submits (303
 redirect, PRG). With JS, `useFormAction` intercepts, posts via fetch, and
 drives `idle → pending → ok | error`. `data` is typed from the handler's
-return type. Convention: actions are `export const <name> = action(...)`.
+return type. Actions are `export const <name> = action(...)`, and that is ALL
+a server.ts may export (types aside): the browser build swaps every export for
+an action stub, so a shared constant would arrive there as the wrong value.
+`modulato check` and the build both fail on anything else — put shared values in
+another module.
 
 ### The request and cookies
 
@@ -1297,6 +1305,7 @@ An unknown name warns once in dev.
 | `gpu.texture(source, { filter, wrap, mipmaps, flipY })` | From an image, canvas, video, `ImageBitmap` or raw `{ width, height, data }` RGBA bytes. `.update(source)` re-uploads — same size is cheap. `mipmaps: true` keeps an image sharp when drawn smaller than it is. |
 | `gpu.target({ scale, filter })` | Render-to-texture, sized from the canvas (`scale` × backing store) and resized with it. Contents don't survive a resize — redraw. |
 | `gpu.dirty` | The last frame no longer stands (resized, re-uploaded, shader swapped). Cleared by the next canvas draw. |
+| `gpu.lost` | Resolves if the browser takes the GPU away (driver reset, too many WebGL contexts). Every call is a no-op after it — show your fallback. `<GpuStage>` handles it itself: planes go back to being DOM elements. |
 | `gpu.backend`, `gpu.width`, `gpu.height`, `gpu.resize()`, `gpu.dispose()` | — |
 
 **Draw on demand.** A still effect doesn't need 60 frames a second; draw when
@@ -1708,7 +1717,8 @@ first.
   breakpoint blocks are per-group, merged over the base, `reduced` last.
 - `modulato.config.ts` runs in Node (content adapters can use fs/secrets);
   its `breakpoints` must be literal strings (statically extracted).
-- server.ts exports must be `export const <name> = action(...)`.
+- server.ts may only export `export const <name> = action(...)` (and types) —
+  `modulato check` and the build reject anything else.
 - **Where the server actually is.** A server action (§10) and the `response`
   hook (§9b) run only on the server, get the request, and can set cookies —
   that is where sessions and secrets live. `load()` runs in BOTH places, so it

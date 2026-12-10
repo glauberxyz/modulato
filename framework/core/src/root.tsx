@@ -15,6 +15,7 @@ import { runPrepare } from './settle'
 import { syncWaapiSpeed } from './motion'
 import { EnhancersContext } from './page'
 import { resolveEntry } from './resolve'
+import { notifySearchChange } from './search'
 import {
   crossfade,
   prepareOutgoing,
@@ -36,6 +37,18 @@ const NO_ENHANCERS: EnhancerDef[] = []
 
 function toInfo(entry: Entry): RouteInfo {
   return { id: entry.routeId, path: entry.path, params: entry.params }
+}
+
+/** The element a `#fragment` names inside `scope`, or null. */
+function findAnchor(scope: ParentNode, hash: string): HTMLElement | null {
+  if (!hash || hash === '#') return null
+  let id: string
+  try {
+    id = decodeURIComponent(hash.slice(1))
+  } catch {
+    id = hash.slice(1)
+  }
+  return scope.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`)
 }
 
 // useLayoutEffect on the client (fires before paint — the transition's
@@ -69,6 +82,8 @@ export function ModulatoRoot({
   const seq = useRef(0)
   const targetScroll = useRef(0)
   const trigger = useRef<HTMLElement | null>(null)
+  // The `#fragment` the navigation in flight should land on, if any.
+  const pendingHash = useRef('')
 
   const registerEl = useCallback((key: string, el: HTMLElement | null) => {
     if (el) els.current.set(key, el)
@@ -82,6 +97,23 @@ export function ModulatoRoot({
     ) => {
       const url = new URL(path, window.location.origin)
       const pathname = url.pathname
+      // A link to the page already showing — `?page=2`, `?tab=team`, `#team`
+      // on the same path — is a SHALLOW update, the same one `useSearchParam`
+      // makes: push the URL, tell query readers, keep the page, its scroll and
+      // its canvases. Re-resolving would buy nothing: `load()` never sees the
+      // query on the client. "Showing" is the pending entry mid-transition, as
+      // in the popstate handler below.
+      const showing = stateRef.current.next?.path ?? stateRef.current.current.path
+      if (!opts.pop && pathname === showing) {
+        const target = url.pathname + url.search + url.hash
+        const here = window.location.pathname + window.location.search + window.location.hash
+        if (target !== here) {
+          window.history.pushState({}, '', target)
+          notifySearchChange()
+          findAnchor(document, url.hash)?.scrollIntoView()
+        }
+        return
+      }
       if (pathname === stateRef.current.current.path && !opts.pop) return
 
       const t = ++token.current
@@ -116,8 +148,9 @@ export function ModulatoRoot({
           { ...window.history.state, __modulatoScroll: window.scrollY },
           '',
         )
-        window.history.pushState({}, '', url.pathname + url.search)
+        window.history.pushState({}, '', url.pathname + url.search + url.hash)
       }
+      pendingHash.current = opts.pop ? '' : url.hash
       // Where the incoming page lands: explicit target (popstate) →
       // remembered position → top.
       //
@@ -164,6 +197,17 @@ export function ModulatoRoot({
     if (fromEl && toEl) {
       // PREPARE — synchronous, before this frame paints.
       prepareOutgoing(fromEl, targetScroll.current)
+      // `/about#team` from another page lands on #team, not at the top. The
+      // incoming page is laid out (hidden, in flow) now, so the anchor can be
+      // measured; re-aim the scroll and move the outgoing overlay by the same
+      // amount, so it still sits exactly where the reader last saw it.
+      const anchor = findAnchor(toEl, pendingHash.current)
+      if (anchor) {
+        const aimed = window.scrollY
+        window.scrollTo(0, anchor.getBoundingClientRect().top + window.scrollY)
+        fromEl.style.top = `${parseFloat(fromEl.style.top) + (window.scrollY - aimed)}px`
+      }
+      pendingHash.current = ''
       // The window is now at the incoming page's scroll. Let motion layers
       // establish scroll-driven layout (pins, scrubbed transforms) BEFORE the
       // shared pairs are measured — their triggers otherwise live in passive
@@ -244,9 +288,18 @@ export function ModulatoRoot({
       if (!href || href.startsWith('#')) return
       const url = new URL(anchor.href, window.location.href)
       if (url.origin !== window.location.origin) return
+      // Only the fragment differs (`/about#team` while on /about?x): the
+      // browser's own anchor jump is the right behaviour — it also sets
+      // `:target` — and its popstate is already shallow.
+      if (
+        url.hash &&
+        url.pathname === window.location.pathname &&
+        url.search === window.location.search
+      )
+        return
       event.preventDefault()
       trigger.current = anchor
-      void navigate(url.pathname + url.search)
+      void navigate(url.pathname + url.search + url.hash)
     }
     document.addEventListener('click', onClick)
     return () => document.removeEventListener('click', onClick)
