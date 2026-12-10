@@ -143,7 +143,9 @@ export const scroll = { lerp: 0.08, restore: true }
 Override it for a single navigation with
 `useRouter().navigate(path, { restoreScroll: true })` — how a detail view
 returns the reader to the exact place in the list it was opened from, even
-when that list declares `restore: false`.
+when that list declares `restore: false`. A `path` on another origin is a plain page load;
+anything that isn't http(s) (`javascript:`, `data:`) is refused, so
+`navigate(query.next)` after sign-in is not an open script sink.
 
 `load` runs server-side for the first paint and client-side on navigations —
 same code, same `content` snapshot. `meta` sets title/description (SSR +
@@ -1184,6 +1186,9 @@ export const whoami = action(async ({ cookies, request }) => ({
   scoped to `/__modulato/action/…` and invisible to every page.
 - `sameSite` defaults to `'lax'`, so a cookie isn't sent on another site's
   form POST. Pass `'none'` (with `secure: true`) for a cookie that must cross sites.
+- `delete` takes the same `path`/`domain` (and `partitioned`) the cookie was set
+  with. `__Host-`/`__Secure-` names get `Secure` on the deletion automatically.
+- A name sent twice keeps its first value (the browser's most specific one).
 - An action refuses a browser request made from another site (403). A cross-site
   form can't run it with the visitor's cookies. Server-to-server callers are
   unaffected.

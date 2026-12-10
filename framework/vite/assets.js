@@ -360,7 +360,7 @@ function readSvg(source, file, step) {
     const rule = a['fill-rule'] ?? parent.rule
     const m = multiply(parent.m, parseTransform(a.transform))
     if (tag === 'svg' && !viewBox) {
-      const vb = (a.viewBox ?? '').split(/[\s,]+/).map(Number)
+      const vb = (a.viewBox ?? '').trim().split(/[\s,]+/).map(Number)
       viewBox =
         vb.length === 4 && vb.every(Number.isFinite)
           ? vb
@@ -647,7 +647,7 @@ export async function assetModule(query, root) {
   const name = path.basename(file)
   if (kind === 'sdf') {
     const size = num(params, 'size', 128)
-    const spread = Math.round(num(params, 'spread', Math.max(2, Math.round(size / 16))))
+    const spread = Math.max(1, Math.round(num(params, 'spread', Math.max(2, Math.round(size / 16)))))
     const { contours, viewBox, skipped } = readSvg(fs.readFileSync(file, 'utf8'), name, Math.max(viewBox0(file), 1) / size / 2)
     const field = sdf(contours, viewBox, size, spread, params.get('rule') === 'evenodd')
     const image = emit(`${name.replace(/\.svg$/i, '')}.sdf.png`, png(field.width, field.height, field.data))
@@ -717,7 +717,7 @@ export async function assetModule(query, root) {
 // viewBox before the full read — a cheap peek at the root element.
 function viewBox0(file) {
   const head = fs.readFileSync(file, 'utf8').slice(0, 4096)
-  const vb = /viewBox\s*=\s*["']([^"']+)["']/.exec(head)?.[1]?.split(/[\s,]+/).map(Number)
+  const vb = /viewBox\s*=\s*["']([^"']+)["']/.exec(head)?.[1]?.trim().split(/[\s,]+/).map(Number)
   if (vb && vb.length === 4) return Math.max(vb[2], vb[3])
   const w = parseFloat(/\bwidth\s*=\s*["']([\d.]+)/.exec(head)?.[1] ?? '0')
   const h = parseFloat(/\bheight\s*=\s*["']([\d.]+)/.exec(head)?.[1] ?? '0')
