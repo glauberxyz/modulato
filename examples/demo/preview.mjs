@@ -29,8 +29,11 @@ const port = Number(process.env.PORT ?? 4173)
 http
   .createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
-    const file = path.join(staticDir, decodeURIComponent(url.pathname))
-    if (file.startsWith(staticDir) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+    let file = ''
+    try {
+      file = path.join(staticDir, decodeURIComponent(url.pathname))
+    } catch {} // a malformed % escape is the handler's 404, not a crash
+    if (file.startsWith(staticDir + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
       res.setHeader('content-type', MIME[path.extname(file)] ?? 'application/octet-stream')
       fs.createReadStream(file).pipe(res)
       return

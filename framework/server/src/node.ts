@@ -22,9 +22,24 @@ function first(value: string | string[] | undefined): string | undefined {
  */
 export function requestUrl(req: IncomingMessage): string {
   const headers: IncomingHttpHeaders = req.headers
-  const proto = first(headers['x-forwarded-proto']) ?? 'http'
-  const host = first(headers['x-forwarded-host']) ?? headers.host ?? 'modulato.internal'
-  return new URL(req.url ?? '/', `${proto}://${host}`).toString()
+  const proto = forwarded(headers['x-forwarded-proto']) ?? 'http'
+  const host = forwarded(headers['x-forwarded-host']) ?? headers.host ?? 'modulato.internal'
+  // A malformed forwarded value must not turn every request into a 500: fall
+  // back to what the socket itself says, then to a placeholder.
+  for (const base of [`${proto}://${host}`, `http://${headers.host}`, 'http://modulato.internal']) {
+    try {
+      return new URL(req.url ?? '/', base).toString()
+    } catch {}
+  }
+  return new URL('/', 'http://modulato.internal').toString()
+}
+
+/**
+ * A forwarded header's client-side value. Behind more than one proxy, Node
+ * joins the repeats as `https, http`; the first entry is the visitor's.
+ */
+function forwarded(value: string | string[] | undefined): string | undefined {
+  return first(value)?.split(',')[0].trim() || undefined
 }
 
 /** Node request headers as a web `Headers`. */

@@ -57,7 +57,18 @@ declare global {
  * Client bootstrap: read server-loaded props, resolve the initial entry with
  * the same key the server used, hydrate, then run the first-load intros.
  */
-export async function boot({
+export async function boot(options: Parameters<typeof start>[0]): Promise<void> {
+  try {
+    await start(options)
+  } finally {
+    // The server's hide style is normally removed by the intro below. Any
+    // earlier exit — a failed chunk import, a throwing behavior, no route —
+    // must not leave the server-rendered page invisible.
+    document.getElementById('__modulato-intro')?.remove()
+  }
+}
+
+async function start({
   routes,
   App,
   transitions,

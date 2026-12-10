@@ -96,6 +96,15 @@ export function ModulatoRoot({
       opts: { pop?: boolean; scrollY?: number; restoreScroll?: boolean } = {},
     ) => {
       const url = new URL(path, window.location.origin)
+      // Another origin is a plain page load — never a route of this site with
+      // the origin dropped. Anything but http(s) (`javascript:`, `data:`) is
+      // refused: `navigate(query.next)` must not become a script sink.
+      if (url.origin !== window.location.origin) {
+        if (url.protocol === 'http:' || url.protocol === 'https:')
+          window.location.assign(url.href)
+        else console.error(`[modulato] navigate() refused "${path}"`)
+        return
+      }
       const pathname = url.pathname
       // A link to the page already showing — `?page=2`, `?tab=team`, `#team`
       // on the same path — is a SHALLOW update, the same one `useSearchParam`
@@ -105,6 +114,13 @@ export function ModulatoRoot({
       // in the popstate handler below.
       const showing = stateRef.current.next?.path ?? stateRef.current.current.path
       if (!opts.pop && pathname === showing) {
+        trigger.current = null
+        // A page still LOADING (no transition yet) is abandoned: this click
+        // came after it, so the reader is staying here.
+        if (!stateRef.current.next) {
+          token.current += 1
+          setPhase('idle')
+        }
         const target = url.pathname + url.search + url.hash
         const here = window.location.pathname + window.location.search + window.location.hash
         if (target !== here) {
@@ -114,7 +130,6 @@ export function ModulatoRoot({
         }
         return
       }
-      if (pathname === stateRef.current.current.path && !opts.pop) return
 
       const t = ++token.current
       setPhase('loading')
@@ -122,7 +137,9 @@ export function ModulatoRoot({
       // Record the departing page's position for scroll memory (both link
       // and popstate navigations — a Back-visited page can be returned to
       // via a link later).
-      scrollMemory.set(stateRef.current.current.path, window.scrollY)
+      // Mid-transition the window is already at the INCOMING page's scroll, so
+      // the departing page's position was recorded when it was left.
+      if (!stateRef.current.next) scrollMemory.set(stateRef.current.current.path, window.scrollY)
 
       let entry = null
       try {
@@ -138,7 +155,7 @@ export function ModulatoRoot({
       }
       if (t !== token.current) return
       if (!entry) {
-        window.location.assign(path)
+        window.location.assign(url.href)
         return
       }
 
@@ -188,6 +205,8 @@ export function ModulatoRoot({
     if (!nextKey) return undefined
     const from = state.current
     const next = state.next!
+    // Captured now: a later click (even a shallow one) re-points the ref.
+    const via = trigger.current
     let cancelled = false
 
     const fromEl = els.current.get(from.key)
@@ -214,7 +233,7 @@ export function ModulatoRoot({
       // effects, which have not run yet, so anything they position would be
       // measured where it will never sit. See settle.ts.
       runPrepare(toEl)
-      shared = collectSharedPairs(fromEl, toEl, trigger.current)
+      shared = collectSharedPairs(fromEl, toEl, via)
       if (DEV) {
         checkDuplicateSharedIds(fromEl, from.routeId)
         checkDuplicateSharedIds(toEl, next.routeId)
@@ -223,7 +242,7 @@ export function ModulatoRoot({
 
     const commit = () => {
       if (cancelled) return
-      trigger.current = null
+      if (trigger.current === via) trigger.current = null
       if (next.meta.title) document.title = next.meta.title
       setState({ current: next, next: null })
       setPhase('idle')
@@ -246,7 +265,7 @@ export function ModulatoRoot({
           ? def.run({
               from: { element: fromEl, route: toInfo(from) },
               to: { element: toEl, route: toInfo(next) },
-              trigger: trigger.current,
+              trigger: via,
               shared,
             })
           : crossfade({ from: { element: fromEl }, to: { element: toEl } })
@@ -336,7 +355,14 @@ export function ModulatoRoot({
       // the two disagreed until the next navigation. Easy to hit on a slow
       // connection, or with a deliberately long transition.
       const showing = stateRef.current.next?.path ?? stateRef.current.current.path
-      if (window.location.pathname === showing) return
+      if (window.location.pathname === showing) {
+        // A page still loading for a link is abandoned, as in navigate().
+        if (!stateRef.current.next) {
+          token.current += 1
+          setPhase('idle')
+        }
+        return
+      }
       // A browser that natively restored the DESTINATION's scroll has just
       // moved the viewport while the OUTGOING page is still on screen — the
       // page visibly snaps to wherever the other page was left. Undone here,
@@ -352,6 +378,9 @@ export function ModulatoRoot({
       // Nothing new is needed for it — `navigate` takes a fresh token, and the
       // transition effect's cleanup marks the running one cancelled as soon as
       // the pending entry changes.
+      // No link was clicked: a trigger left by an interrupted navigation
+      // must not be handed to this one.
+      trigger.current = null
       void navigate(window.location.pathname + window.location.search, {
         pop: true,
         scrollY,

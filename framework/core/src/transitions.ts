@@ -60,12 +60,15 @@ export async function resolveTransition(
  * page should land. Runs before every transition.
  */
 export function prepareOutgoing(fromEl: HTMLElement, scrollY: number): void {
+  // Already lifted (a transition interrupted mid-flight re-prepares the same
+  // page): keep the offset it has, or it snaps to its own top.
+  const lifted = fromEl.style.position === 'absolute' ? parseFloat(fromEl.style.top) || 0 : 0
   Object.assign(fromEl.style, {
     position: 'absolute',
     // Compensate for BOTH scrolls: where the outgoing page was, and where the
     // viewport is about to land (non-zero when scroll memory / popstate
     // restores a position). Net viewport position must stay unchanged.
-    top: `${scrollY - window.scrollY}px`,
+    top: `${lifted + scrollY - window.scrollY}px`,
     left: '0',
     width: '100%',
     zIndex: '1',

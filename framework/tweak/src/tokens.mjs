@@ -156,6 +156,37 @@ function evalLiteral(node) {
 
 /** A CSS custom-property name, without the leading dashes. */
 const VALID_NAME = /^[a-zA-Z_][a-zA-Z0-9_-]*$/
+// A token path walks a live object: through magicast, `node.__proto__` is
+// Object.prototype, so these segments would write into the dev server process.
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** `text` with comment contents blanked to spaces, so offsets still line up. */
+function blankComments(text) {
+  let out = ''
+  for (let i = 0; i < text.length; ) {
+    const c = text[i]
+    if (c === "'" || c === '"' || c === '`') {
+      let j = i + 1
+      while (j < text.length && text[j] !== c) j += text[j] === '\\' ? 2 : 1
+      out += text.slice(i, j + 1)
+      i = j + 1
+    } else if (c === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i)
+      const j = end === -1 ? text.length : end
+      out += ' '.repeat(j - i)
+      i = j
+    } else if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      const j = end === -1 ? text.length : end + 2
+      out += text.slice(i, j).replace(/[^\n]/g, ' ')
+      i = j
+    } else {
+      out += c
+      i += 1
+    }
+  }
+  return out
+}
 
 /** Files a `var(--name)` could plausibly appear in. */
 const REFERENCING = ['.scss', '.css', '.sass', '.ts', '.tsx', '.js', '.jsx']
@@ -228,25 +259,36 @@ export function renameColor(root, from, to) {
   if (close === -1) throw new Error('unbalanced braces in color.ts')
 
   const body = source.slice(open, close)
+  // Keys are searched with comments blanked out: `// muted: captions` above
+  // the real key would otherwise be the one renamed.
+  const bare = blankComments(body)
   const keyRe = new RegExp(`(^|[\\s,{])(['"]?)${oldName}\\2(\\s*:)`, 'm')
-  if (!keyRe.test(body)) throw new Error(`no color named "${oldName}" in color.ts`)
-  if (new RegExp(`(^|[\\s,{])(['"]?)${newName}\\2(\\s*:)`, 'm').test(body))
+  const key = keyRe.exec(bare)
+  if (!key) throw new Error(`no color named "${oldName}" in color.ts`)
+  if (new RegExp(`(^|[\\s,{])(['"]?)${newName}\\2(\\s*:)`, 'm').test(bare))
     throw new Error(`color.ts already has a color named "${newName}"`)
   // Quote the new key only when it needs it — a dashed name is not an
   // identifier, and an unquoted one would be a syntax error.
   const quoted = VALID_NAME.test(newName) && !newName.includes('-')
   const replacement = quoted ? `$1${newName}$3` : `$1'${newName}'$3`
+  const at = key.index
+  const end = at + key[0].length
   fs.writeFileSync(
     abs,
-    source.slice(0, open) + body.replace(keyRe, replacement) + source.slice(close),
+    source.slice(0, open) +
+      body.slice(0, at) +
+      body.slice(at, end).replace(keyRe, replacement) +
+      body.slice(end) +
+      source.slice(close),
   )
 
   const readRe = new RegExp(`(var\\(\\s*--)${oldName}(?![\\w-])`, 'g')
   const declRe = new RegExp(`(--)${oldName}(?![\\w-])(\\s*:)`, 'g')
   const files = []
   let renamed = 0
+  // color.ts itself is walked too (its key is already renamed above): an
+  // alias like `rule: 'var(--muted)'` is a read like any other.
   for (const file of walkProject(root)) {
-    if (file === abs) continue
     const text = fs.readFileSync(file, 'utf8')
     let hits = 0
     const next = text
@@ -286,7 +328,7 @@ export function writeTokens(root, file, changes) {
     if (
       !Array.isArray(tokenPath) ||
       !tokenPath.length ||
-      !tokenPath.every((k) => typeof k === 'string') ||
+      !tokenPath.every((k) => typeof k === 'string' && !UNSAFE_KEYS.has(k)) ||
       !['number', 'string', 'boolean'].includes(typeof value)
     )
       continue

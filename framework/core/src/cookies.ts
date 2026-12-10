@@ -40,7 +40,12 @@ export interface Cookies {
   /**
    * Expire a cookie. `path`/`domain` must MATCH the ones it was set with —
    * browsers treat those as part of a cookie's identity, so a delete with the
-   * wrong path silently does nothing.
+   * wrong path silently does nothing. A `partitioned` cookie needs
+   * `partitioned` here too; `__Host-`/`__Secure-` names get `Secure` on
+   * their own.
    */
-  delete(name: string, options?: Pick<CookieOptions, 'path' | 'domain'>): void
+  delete(
+    name: string,
+    options?: Pick<CookieOptions, 'path' | 'domain' | 'secure' | 'partitioned'>,
+  ): void
 }

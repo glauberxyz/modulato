@@ -12,15 +12,21 @@ export interface CookieJar extends Cookies {
   readonly pending: readonly string[]
 }
 
-/** `a=1; b=2` → `{ a: '1', b: '2' }`. Malformed pairs are skipped. */
+/**
+ * `a=1; b=2` → `{ a: '1', b: '2' }`. Malformed pairs are skipped. A repeated
+ * name keeps its FIRST value: browsers send the most specific path first, and
+ * last-wins would let a sibling subdomain's cookie shadow the real one. No
+ * prototype, so `get('constructor')` is undefined, not a function.
+ */
 export function parseCookieHeader(header: string | undefined | null): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out: Record<string, string> = Object.create(null)
   if (!header) return out
   for (const part of header.split(';')) {
     const eq = part.indexOf('=')
     if (eq < 1) continue
     const name = part.slice(0, eq).trim()
     if (!name) continue
+    if (name in out) continue
     const value = part.slice(eq + 1).trim()
     try {
       out[name] = decodeURIComponent(value)
@@ -95,8 +101,18 @@ export function createCookies(header: string | undefined | null): CookieJar {
     delete(name, options) {
       // Max-Age=0 AND a past Expires: the pair every browser honours, and
       // path/domain have to match the original or this expires nothing.
+      // Browsers refuse a `__Host-`/`__Secure-` or partitioned cookie without
+      // Secure — the deletion included — so those get it unasked.
+      const secure =
+        options?.secure ??
+        (name.startsWith('__Host-') || name.startsWith('__Secure-') || !!options?.partitioned)
       pending.push(
-        serializeCookie(name, '', { ...options, maxAge: 0, expires: new Date(0) }),
+        serializeCookie(name, '', {
+          ...options,
+          secure: secure || undefined,
+          maxAge: 0,
+          expires: new Date(0),
+        }),
       )
       delete jar[name]
     },

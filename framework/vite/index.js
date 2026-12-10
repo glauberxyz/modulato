@@ -45,10 +45,13 @@ function resolvable(dep) {
  * comparison, because a dev proxy (portless) can rewrite Host.
  */
 function refuseCrossSite(req, res) {
-  if (req.headers['sec-fetch-site'] !== 'cross-site') return false
+  // `same-site` is refused too: ports do not count toward a site, so any other
+  // localhost dev server or app would otherwise pass. `none` is a typed URL.
+  const site = req.headers['sec-fetch-site']
+  if (site === undefined || site === 'same-origin' || site === 'none') return false
   res.statusCode = 403
   res.setHeader('content-type', 'application/json')
-  res.end('{"ok":false,"error":"cross-site request refused"}')
+  res.end('{"ok":false,"error":"cross-origin request refused"}')
   return true
 }
 
@@ -575,7 +578,7 @@ export default function modulato(options = {}) {
       // graph, and tokenFile() stats the disk.
       const typeId =
         isServe && path.basename(file) === 'type.ts' ? tokenFile(root, 'type') : null
-      if (typeId && file === path.resolve(root, typeId.slice(1))) {
+      if (typeId && file === abs(root, typeId.slice(1))) {
         return {
           code: [
             code,
@@ -592,7 +595,7 @@ export default function modulato(options = {}) {
       // as type.ts does above.
       const colorId =
         isServe && path.basename(file) === 'color.ts' ? tokenFile(root, 'color') : null
-      if (colorId && file === path.resolve(root, colorId.slice(1))) {
+      if (colorId && file === abs(root, colorId.slice(1))) {
         return {
           code: [
             code,
@@ -699,7 +702,9 @@ export default function modulato(options = {}) {
           let handler
           server.middlewares.use(route, (req, res, next) => {
             if (refuseCrossSite(req, res)) return
-            handler ??= import('@modulato/tweak/middleware').then((m) => pick(m)(root))
+            // Native separators: the middlewares compare against path.resolve()
+            // output, and Vite's root is forward-slashed even on Windows.
+            handler ??= import('@modulato/tweak/middleware').then((m) => pick(m)(path.resolve(root)))
             handler.then((h) => h(req, res, next)).catch(next)
           })
         }
