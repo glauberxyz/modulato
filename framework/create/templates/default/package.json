@@ -15,13 +15,13 @@
   },
   "dependencies": {
     "@modulato/content-local": "^0.1.1",
-    "@modulato/gpu": "^0.1.1",
+    "@modulato/gpu": "^0.2.0",
     "@modulato/gsap": "^0.3.0",
-    "@modulato/server": "^0.4.1",
-    "@modulato/tweak": "^0.10.0",
-    "@modulato/vite": "^0.9.0",
+    "@modulato/server": "^0.4.2",
+    "@modulato/tweak": "^0.10.1",
+    "@modulato/vite": "^0.10.0",
     "gsap": "^3.13.0",
-    "modulato": "^0.15.0",
+    "modulato": "^0.16.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

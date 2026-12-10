@@ -1,5 +1,16 @@
 # @modulato/mcp
 
+## 0.1.12
+
+### Patch Changes
+
+- 5f0cdf8: Moves to zod 4 and `@modelcontextprotocol/sdk` 1.32 — clears a zod advisory (GHSA-mrhx-c7xc-m3w5) and the SDK's own. Tool names and inputs are unchanged.
+- Updated dependencies [5f0cdf8]
+- Updated dependencies [5f0cdf8]
+- Updated dependencies [b89b324]
+  - @modulato/tweak@0.10.1
+  - modulato@0.16.0
+
 ## 0.1.11
 
 ### Patch Changes
