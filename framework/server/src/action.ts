@@ -15,6 +15,63 @@ export interface ActionsManifest {
 
 export const ACTION_PREFIX = '/__modulato/action/'
 
+/** Cap buffered action bodies at 10 MiB to prevent unbounded memory growth. */
+const MAX_BODY_BYTES = 10 * 1024 * 1024
+
+class PayloadTooLargeError extends Error {}
+
+function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer<ArrayBuffer>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let total = 0
+    req.on('data', (chunk: Buffer | string) => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+      total += buf.length
+      if (total > maxBytes) {
+        req.pause()
+        req.removeAllListeners('data')
+        reject(new PayloadTooLargeError('action payload too large'))
+        return
+      }
+      chunks.push(buf)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', reject)
+  })
+}
+
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/
+
+/**
+ * Only follow `Referer` back to the same origin — an attacker-controlled
+ * `Referer` on a plain form POST must not turn an action into an open redirect.
+ */
+function sameOriginReferer(referer: string | undefined, requestUrl: string): string {
+  if (!referer || CONTROL_CHARS.test(referer)) return '/'
+  try {
+    const origin = new URL(requestUrl).origin
+    const parsed = new URL(referer, origin)
+    if (parsed.origin !== origin) return '/'
+    return parsed.pathname + parsed.search + parsed.hash
+  } catch {
+    return '/'
+  }
+}
+
+/**
+ * Validate an explicit `data.redirect` from an action handler: allow relative
+ * paths and http(s) URLs, reject control characters and non-http(s) schemes.
+ */
+function safeRedirectLocation(target: string | undefined, fallback: string): string {
+  if (typeof target !== 'string' || !target || CONTROL_CHARS.test(target)) return fallback
+  if (target.startsWith('/') && !target.startsWith('//')) return target
+  try {
+    const parsed = new URL(target)
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return target
+  } catch {}
+  return fallback
+}
+
 /**
  * Flush the handler's cookie writes, then respond.
  *
@@ -60,7 +117,9 @@ export async function nodeAction({
   // browser and can't be forged by page script; non-browser callers send none.
   if (req.headers['sec-fetch-site'] === 'cross-site')
     return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
-  const pathname = new URL(req.url ?? '/', 'http://modulato.internal').pathname
+  const rawUrl = req.url ?? '/'
+  const safeUrl = rawUrl.startsWith('//') ? `/${rawUrl.replace(/^\/+/, '')}` : rawUrl
+  const pathname = new URL(safeUrl, 'http://modulato.internal').pathname
   let id: string
   try {
     id = decodeURIComponent(pathname.slice(ACTION_PREFIX.length))
@@ -87,9 +146,15 @@ export async function nodeAction({
   // Buffer the body, then build the real Request the handler receives. The
   // form is parsed from a CLONE so the handler still gets an unread body —
   // `form` is the convenient view, `request` the whole thing.
-  const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(chunk as Buffer)
-  const request = nodeRequest(req, Buffer.concat(chunks))
+  let body: Buffer<ArrayBuffer>
+  try {
+    body = await readBody(req, MAX_BODY_BYTES)
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError)
+      return respondJson(res, 413, { ok: false, error: 'request body too large' })
+    return respondJson(res, 400, { ok: false, error: 'could not read request body' })
+  }
+  const request = nodeRequest(req, body)
   let form: FormData
   try {
     form = await request.clone().formData()
@@ -98,6 +163,7 @@ export async function nodeAction({
   }
 
   const cookies = createCookies(req.headers.cookie)
+  const fallbackLocation = sameOriginReferer(req.headers.referer, request.url)
 
   try {
     const data = (await def.handler({ form, request, cookies })) as
@@ -106,14 +172,14 @@ export async function nodeAction({
     if (wantsJson) return respondJson(res, 200, { ok: true, data: data ?? null }, cookies)
     flush(res, cookies)
     res.statusCode = 303
-    res.setHeader('location', data?.redirect ?? req.headers.referer ?? '/')
+    res.setHeader('location', safeRedirectLocation(data?.redirect, fallbackLocation))
     res.end()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (wantsJson) return respondJson(res, 400, { ok: false, error: message }, cookies)
     flush(res, cookies)
     res.statusCode = 303
-    res.setHeader('location', req.headers.referer ?? '/')
+    res.setHeader('location', fallbackLocation)
     res.end()
   }
 }

@@ -46,11 +46,14 @@ function escapeHtml(value: string): string {
     .replaceAll('"', '&quot;')
 }
 
+const ATTR_NAME = /^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/
+
 /** Serialize `{ rel: 'icon', href: '/x' }` → ` rel="icon" href="/x"`. */
 function attrs(obj: Record<string, string | boolean | undefined>, skip: string[] = []): string {
   let out = ''
   for (const [key, value] of Object.entries(obj)) {
     if (skip.includes(key) || value === undefined || value === false || value === null) continue
+    if (!ATTR_NAME.test(key)) continue
     out += value === true ? ` ${key}` : ` ${key}="${escapeHtml(String(value))}"`
   }
   return out
@@ -149,7 +152,7 @@ ${meta.description ? `<meta name="description" content="${escapeHtml(meta.descri
 </head>
 <body>
 <div id="__modulato">${appHtml}</div>
-<script type="module" src="${clientSrc}"></script>
+<script type="module" src="${escapeHtml(clientSrc)}"></script>
 </body>
 </html>`
 }
@@ -200,7 +203,13 @@ export async function render({
   /** The config's `response` hook — runs once, before the page renders. */
   response?: ModulatoConfig['response']
 }): Promise<RenderResult> {
-  const parsed = new URL(url, 'http://modulato.internal')
+  const safeUrl = url.startsWith('//') ? `/${url.replace(/^\/+/, '')}` : url
+  let parsed: URL
+  try {
+    parsed = new URL(safeUrl, 'http://modulato.internal')
+  } catch {
+    parsed = new URL('/', 'http://modulato.internal')
+  }
   const typeCss = renderTypeCss(typography?.spec, typography?.breakpoints)
   const colorCss = renderColorCss(palette)
 

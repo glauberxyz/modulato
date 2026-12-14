@@ -24,11 +24,15 @@ export function requestUrl(req: IncomingMessage): string {
   const headers: IncomingHttpHeaders = req.headers
   const proto = forwarded(headers['x-forwarded-proto']) ?? 'http'
   const host = forwarded(headers['x-forwarded-host']) ?? headers.host ?? 'modulato.internal'
+  const raw = req.url ?? '/'
+  // A protocol-relative req.url (`//evil.com/x`) would override `base`'s host
+  // in `new URL(raw, base)`. Collapse leading slashes so the host stays ours.
+  const target = raw.startsWith('//') ? `/${raw.replace(/^\/+/, '')}` : raw
   // A malformed forwarded value must not turn every request into a 500: fall
   // back to what the socket itself says, then to a placeholder.
   for (const base of [`${proto}://${host}`, `http://${headers.host}`, 'http://modulato.internal']) {
     try {
-      return new URL(req.url ?? '/', base).toString()
+      return new URL(target, base).toString()
     } catch {}
   }
   return new URL('/', 'http://modulato.internal').toString()
@@ -58,10 +62,12 @@ export function requestHeaders(req: IncomingMessage): Headers {
  * the body is wanted at all.
  */
 export function nodeRequest(req: IncomingMessage, body?: BodyInit): Request {
+  const method = (req.method ?? 'GET').toUpperCase()
+  const hasBody = body !== undefined && method !== 'GET' && method !== 'HEAD'
   return new Request(requestUrl(req), {
-    method: req.method ?? 'GET',
+    method,
     headers: requestHeaders(req),
-    ...(body === undefined ? {} : { body }),
+    ...(hasBody ? { body } : {}),
   })
 }
 

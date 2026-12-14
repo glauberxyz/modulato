@@ -241,6 +241,7 @@ function flattenPath(d, step) {
 
 /** SVG elliptical arc, endpoint form (SVG 1.1 F.6.5), as points. */
 function arc(x1, y1, rx, ry, phi, large, sweep, x2, y2, step, emit) {
+  if (x1 === x2 && y1 === y2) return
   if (rx === 0 || ry === 0) return emit(x2, y2)
   const cos = Math.cos(phi)
   const sin = Math.sin(phi)
@@ -693,13 +694,17 @@ export async function assetModule(query, root) {
         minY = Math.min(minY, c.points[k + 1])
         maxY = Math.max(maxY, c.points[k + 1])
       }
-    // Text sits on a baseline at y = 0; shift it so the box starts at 0, 0.
-    for (const c of contours)
-      for (let k = 0; k < c.points.length; k += 2) {
-        c.points[k] -= minX
-        c.points[k + 1] -= minY
-      }
-    bounds = [0, 0, maxX - minX, maxY - minY]
+    if (minX === Infinity) {
+      bounds = [0, 0, 0, 0]
+    } else {
+      // Text sits on a baseline at y = 0; shift it so the box starts at 0, 0.
+      for (const c of contours)
+        for (let k = 0; k < c.points.length; k += 2) {
+          c.points[k] -= minX
+          c.points[k + 1] -= minY
+        }
+      bounds = [0, 0, maxX - minX, maxY - minY]
+    }
   }
   const points = sample(contours, pitch).map((v) => Math.round(v * 100) / 100)
   return [

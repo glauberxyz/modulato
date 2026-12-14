@@ -66,6 +66,11 @@ function update() {
 /** Wire the store to the configured breakpoints. Called once by boot(). */
 export function initViewport(userBreakpoints?: Record<string, string> | null): void {
   if (typeof window === 'undefined') return
+  if (initialized) {
+    for (const query of queries.values()) query.removeEventListener('change', update)
+    reducedQuery?.removeEventListener('change', update)
+    window.removeEventListener('resize', update)
+  }
   breakpoints = userBreakpoints ?? DEFAULT_BREAKPOINTS
   queries = new Map(
     Object.entries(breakpoints).map(([name, query]) => [name, window.matchMedia(query)]),
@@ -140,8 +145,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function deepMerge(base: Record<string, unknown>, override: Record<string, unknown>) {
   for (const [key, value] of Object.entries(override)) {
-    if (isPlainObject(value) && isPlainObject(base[key])) {
-      deepMerge(base[key] as Record<string, unknown>, value)
+    if (isPlainObject(value)) {
+      const target = isPlainObject(base[key])
+        ? (base[key] as Record<string, unknown>)
+        : ((base[key] = {}) as Record<string, unknown>)
+      deepMerge(target, value)
     } else {
       base[key] = value
     }
