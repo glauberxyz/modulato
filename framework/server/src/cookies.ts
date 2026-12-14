@@ -43,6 +43,10 @@ export function parseCookieHeader(header: string | undefined | null): Record<str
 // does not error at the browser, it is silently dropped — so reject it here,
 // where there is somebody to tell.
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+// Cookie attributes (Path, Domain) cannot contain control characters or `;`
+// without splitting into extra attributes or corrupting the header.
+const UNSAFE_ATTR = /[\x00-\x1f\x7f;]/
+const SAME_SITE_VALUES = new Set(['strict', 'lax', 'none'])
 
 /** `name=value; Path=/; HttpOnly` — one `Set-Cookie` header value. */
 export function serializeCookie(
@@ -54,6 +58,17 @@ export function serializeCookie(
     throw new Error(
       `[modulato] "${name}" is not a valid cookie name — letters, digits and !#$%&'*+-.^_\`|~ only (no spaces, commas, semicolons or equals). Browsers drop an invalid one silently.`,
     )
+  const path = options.path ?? '/'
+  if (UNSAFE_ATTR.test(path))
+    throw new Error(`[modulato] cookie "${name}" has an invalid path — no semicolons or control characters.`)
+  if (options.domain !== undefined && UNSAFE_ATTR.test(options.domain))
+    throw new Error(`[modulato] cookie "${name}" has an invalid domain — no semicolons or control characters.`)
+  if (options.maxAge !== undefined && !Number.isFinite(options.maxAge))
+    throw new Error(`[modulato] cookie "${name}" maxAge must be a finite number.`)
+  if (options.expires !== undefined && Number.isNaN(options.expires.getTime()))
+    throw new Error(`[modulato] cookie "${name}" expires must be a valid Date.`)
+  if (options.sameSite !== undefined && !SAME_SITE_VALUES.has(options.sameSite))
+    throw new Error(`[modulato] cookie "${name}" sameSite must be 'strict', 'lax' or 'none'.`)
   if (options.partitioned && !options.secure)
     throw new Error(
       `[modulato] cookie "${name}" is partitioned but not secure — browsers require Secure with Partitioned. Add { secure: true }.`,
@@ -66,7 +81,7 @@ export function serializeCookie(
   // Default Path=/ — without it the browser scopes the cookie to the
   // directory of whatever URL happened to set it, so a session set by an
   // action at /__modulato/action/… would be invisible to every page.
-  const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${options.path ?? '/'}`]
+  const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${path}`]
   if (options.domain) parts.push(`Domain=${options.domain}`)
   if (options.maxAge !== undefined) parts.push(`Max-Age=${Math.floor(options.maxAge)}`)
   if (options.expires) parts.push(`Expires=${options.expires.toUTCString()}`)

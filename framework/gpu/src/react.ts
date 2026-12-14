@@ -38,15 +38,24 @@ export function useGpu<T>(
     if (!element) return undefined
     let alive = true
     let gpu: Gpu | null = null
-    void createGpu(element, options).then(async (created) => {
-      if (!created) return
-      if (!alive) return created.dispose()
-      gpu = created
-      const value = await latest.current(created)
-      // Unmounted while an async setup ran: what it built goes with the surface.
-      if (!alive) return created.dispose()
-      result.current = value
-    })
+    void createGpu(element, options)
+      .then(async (created) => {
+        if (!created) return
+        if (!alive) return created.dispose()
+        gpu = created
+        try {
+          const value = await latest.current(created)
+          // Unmounted while an async setup ran: what it built goes with the surface.
+          if (!alive) return created.dispose()
+          result.current = value
+        } catch (err) {
+          console.error('[modulato/gpu] useGpu setup failed', err)
+          if (!alive) created.dispose()
+        }
+      })
+      .catch((err) => {
+        console.error('[modulato/gpu] createGpu failed', err)
+      })
     return () => {
       alive = false
       result.current = null
@@ -82,10 +91,14 @@ export function GpuStage({ zIndex = 2, className, ...options }: GpuStageProps) {
     if (!element) return undefined
     let alive = true
     let stage: Stage | null = null
-    void createStage(element, options).then((created) => {
-      if (!alive) return created?.dispose()
-      stage = created
-    })
+    void createStage(element, options)
+      .then((created) => {
+        if (!alive) return created?.dispose()
+        stage = created
+      })
+      .catch((err) => {
+        console.error('[modulato/gpu] createStage failed', err)
+      })
     return () => {
       alive = false
       stage?.dispose()

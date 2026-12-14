@@ -480,6 +480,7 @@ export async function createWebGPU(
     let compiled: Compiled | null = null
     let compiledAt = fragment.version
     let compiling = false
+    let disposed = false
     const blend = options.blend === 'alpha'
     // The rect this pass draws into, rewritten before every draw.
     const areaBuffer = device!.createBuffer({ size: 16, usage: BUFFER_UNIFORM | BUFFER_COPY_DST })
@@ -500,10 +501,12 @@ export async function createWebGPU(
       void compile(fragment, !!into, blend).then((next) => {
         compiling = false
         if (typeof next === 'string') {
+          if (disposed) return
           error = next
           console.error(`[modulato/gpu] ${next}`)
           return
         }
+        if (disposed) return release(next)
         if (compiled) release(compiled)
         compiled = next
         error = null
@@ -624,6 +627,7 @@ export async function createWebGPU(
         }
       },
       dispose() {
+        disposed = true
         if (compiled) release(compiled)
         compiled = null
         areaBuffer.destroy?.()

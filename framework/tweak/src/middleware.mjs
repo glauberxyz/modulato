@@ -117,6 +117,11 @@ export function openMiddleware(root) {
       return send(res, 403, { ok: false, error: 'path escapes the project root' })
     if (!fs.existsSync(abs))
       return send(res, 404, { ok: false, error: `no such file: ${file}` })
+    // Guard against symlinks inside the project that point outside it.
+    const realRoot = fs.realpathSync(root)
+    const realAbs = fs.realpathSync(abs)
+    if (realAbs !== realRoot && !realAbs.startsWith(realRoot + path.sep))
+      return send(res, 403, { ok: false, error: 'path escapes the project root' })
 
     send(res, 200, { ok: true, file: `${abs}:${line}:${column ?? 1}` })
   }

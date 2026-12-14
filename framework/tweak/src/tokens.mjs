@@ -64,6 +64,10 @@ export function resolveMotionFile(root, file) {
     !fs.existsSync(abs)
   )
     throw new Error(`not a token module in this project: ${file}`)
+  const realRoot = fs.realpathSync(root)
+  const realAbs = fs.realpathSync(abs)
+  if (!realAbs.startsWith(realRoot + path.sep))
+    throw new Error(`not a token module in this project: ${file}`)
   return abs
 }
 
@@ -241,14 +245,30 @@ export function renameColor(root, from, to) {
 
   // Scope the key rename to the colors({...}) literal, so a color NAMED in a
   // comment or a string elsewhere in the file is left alone.
-  const callAt = source.search(/\bcolors\s*\(/)
+  const stripped = blankComments(source)
+  const callAt = stripped.search(/\bcolors\s*\(/)
   if (callAt === -1) throw new Error('no colors({...}) call in color.ts')
-  const open = source.indexOf('{', callAt)
+  const open = stripped.indexOf('{', callAt)
+  if (open === -1) throw new Error('unbalanced braces in color.ts')
   let depth = 0
   let close = -1
-  for (let i = open; i < source.length; i += 1) {
-    if (source[i] === '{') depth += 1
-    else if (source[i] === '}') {
+  let quote = null
+  for (let i = open; i < stripped.length; i += 1) {
+    const ch = stripped[i]
+    if (quote) {
+      if (ch === '\\') {
+        i += 1
+      } else if (ch === quote) {
+        quote = null
+      }
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      continue
+    }
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
       depth -= 1
       if (depth === 0) {
         close = i
@@ -261,7 +281,7 @@ export function renameColor(root, from, to) {
   const body = source.slice(open, close)
   // Keys are searched with comments blanked out: `// muted: captions` above
   // the real key would otherwise be the one renamed.
-  const bare = blankComments(body)
+  const bare = stripped.slice(open, close)
   const keyRe = new RegExp(`(^|[\\s,{])(['"]?)${oldName}\\2(\\s*:)`, 'm')
   const key = keyRe.exec(bare)
   if (!key) throw new Error(`no color named "${oldName}" in color.ts`)

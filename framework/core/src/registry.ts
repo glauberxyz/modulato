@@ -78,9 +78,12 @@ function getAt(node: unknown, path: string[]): unknown {
  * segment exists and is not an object, since overwriting a real value with a
  * container would silently destroy it.
  */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function ensureAt(node: unknown, path: string[]): Record<string, unknown> | null {
   let current = node
   for (const key of path) {
+    if (UNSAFE_KEYS.has(key)) return null
     if (!current || typeof current !== 'object' || Array.isArray(current)) return null
     const parent = current as Record<string, unknown>
     const next = parent[key]
@@ -233,9 +236,11 @@ export function createTokenRegistry(): TokenRegistry {
     set(file, path, value) {
       const entry = registry.get(file)
       if (!entry || !path.length) return
+      const leafKey = path[path.length - 1]
+      if (UNSAFE_KEYS.has(leafKey)) return
       const parent = ensureAt(entry.tokens, path.slice(0, -1))
       if (!parent) return
-      parent[path[path.length - 1]] = value
+      parent[leafKey] = value
       emit()
     },
     /** Leaves whose live value differs from the file's last-known contents. */

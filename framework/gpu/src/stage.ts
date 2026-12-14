@@ -525,6 +525,13 @@ async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Pro
     const a = attached.get(record)
     if (!a) return
     attached.delete(record)
+    // Drop any in-flight clone that borrowed this plane's pass/texture before
+    // disposing them, and let the DOM copy show itself if still in the air.
+    for (const [drawn, flight] of flights) {
+      if (flight.source !== a) continue
+      flights.delete(drawn)
+      if (drawn.isConnected && drawn.style.filter === 'opacity(0)') drawn.style.filter = ''
+    }
     hide(a, false)
     for (const fn of a.cleanup) fn()
     a.pass?.dispose()
@@ -607,7 +614,12 @@ async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Pro
       hide(a, true)
       const opts = a.record.options.current
       const source = opts.texture === undefined || opts.texture === 'element' ? elementSource(a.record.element) : null
-      if (a.texture && source && (opts.live || (source instanceof HTMLVideoElement && !source.paused)))
+      if (
+        a.texture &&
+        source &&
+        readyToUpload(source) &&
+        (opts.live || (source instanceof HTMLVideoElement && !source.paused))
+      )
         a.texture.update(source)
       const item = measure(a, a.record.element, {}, null)
       if (item) items.push(item)
@@ -632,13 +644,14 @@ async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Pro
     }
 
     // Lower pages first, then document order within a page.
-    items.sort((p, q) =>
-      p.rank !== q.rank
-        ? p.rank - q.rank
-        : p.element.compareDocumentPosition(q.element) & Node.DOCUMENT_POSITION_FOLLOWING
-          ? -1
-          : 1,
-    )
+    items.sort((p, q) => {
+      if (p.rank !== q.rank) return p.rank - q.rank
+      if (p.element === q.element) return 0
+      const pos = p.element.compareDocumentPosition(q.element)
+      if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1
+      if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1
+      return 0
+    })
 
     // During a transition the outgoing page is stacked over the incoming
     // one. The DOM hides the incoming page's images under it; the canvas,

@@ -37,8 +37,12 @@ const name = path
   .replace(/[^a-z0-9-]+/g, '-')
   .replace(/^-+|-+$/g, '') || 'modulato-site'
 
-if (fs.existsSync(dest) && fs.readdirSync(dest).length > 0)
-  fail(`${target} exists and is not empty — nothing was created`)
+if (fs.existsSync(dest)) {
+  if (!fs.statSync(dest).isDirectory())
+    fail(`${target} exists and is not a directory — nothing was created`)
+  if (fs.readdirSync(dest).length > 0)
+    fail(`${target} exists and is not empty — nothing was created`)
+}
 
 // Copy the template. Dotfiles ship dotless and are renamed on the way out —
 // npm rewrites a published `.gitignore` to `.npmignore`, and shipping the

@@ -199,6 +199,7 @@ export default function modulato(options = {}) {
   let isServe = false
   // Read here, not inside transform(): its third parameter is also `options`.
   const shaders = options.shaders !== false
+  const sourceAttribute = options.sourceAttribute !== false
 
   return {
     name: 'modulato',
@@ -518,7 +519,7 @@ export default function modulato(options = {}) {
       // aid, not a broken build.
       if (
         isServe &&
-        options.sourceAttribute !== false &&
+        sourceAttribute &&
         isUnder(file, root) &&
         !file.includes('node_modules') &&
         code.includes('react/jsx-dev-runtime')
@@ -675,10 +676,27 @@ export default function modulato(options = {}) {
         if (req.method !== 'POST') return next()
         if (refuseCrossSite(req, res)) return
         let raw = ''
+        let aborted = false
         req.on('data', (chunk) => {
           raw += chunk
+          if (raw.length > 65_536) {
+            aborted = true
+            req.pause()
+            req.removeAllListeners('data')
+            res.statusCode = 413
+            res.setHeader('content-type', 'application/json')
+            res.end('{"ok":false,"error":"payload too large"}')
+          }
+        })
+        req.on('error', () => {
+          if (aborted || res.writableEnded) return
+          aborted = true
+          res.statusCode = 400
+          res.setHeader('content-type', 'application/json')
+          res.end('{"ok":false}')
         })
         req.on('end', () => {
+          if (aborted) return
           try {
             const data = JSON.parse(raw || '{}')
             server.ws.send({ type: 'custom', event: 'modulato:remote', data })
@@ -686,6 +704,7 @@ export default function modulato(options = {}) {
             res.end('{"ok":true}')
           } catch {
             res.statusCode = 400
+            res.setHeader('content-type', 'application/json')
             res.end('{"ok":false}')
           }
         })
@@ -758,7 +777,7 @@ export default function modulato(options = {}) {
                 abs(root, 'app.tsx'),
                 abs(pagesDir, routeId, 'page.tsx'),
               ])
-              if (css) withCss = html.replace('</head>', `${css}</head>`)
+              if (css) withCss = html.replace('</head>', () => `${css}</head>`)
             }
 
             const transformed = await server.transformIndexHtml(url, withCss)
@@ -966,7 +985,7 @@ async function collectDevCss(server, entryFiles) {
       const direct = url.includes('?') ? `${url}&direct` : `${url}?direct`
       const result = await server.transformRequest(direct)
       if (result?.code)
-        out += `<style data-modulato-dev-css=${JSON.stringify(url)}>\n${result.code}\n</style>\n`
+        out += `<style data-modulato-dev-css=${JSON.stringify(url)}>\n${result.code.replace(/<\/(style)/gi, '<\\/$1')}\n</style>\n`
     } catch {
       /* stylesheet failed to compile — the CSS error overlay will surface it */
     }

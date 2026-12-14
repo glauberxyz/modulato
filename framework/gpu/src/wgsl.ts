@@ -68,6 +68,8 @@ function layoutStruct(name: string, body: string, file: string): { fields: Unifo
   let offset = 0
   let maxAlign = 4
   for (const raw of body.split(',')) {
+    const explicitAlign = /@align\(\s*(\d+)\s*\)/.exec(raw)
+    const explicitSize = /@size\(\s*(\d+)\s*\)/.exec(raw)
     const member = raw.replace(/@\w+(\([^)]*\))?/g, '').trim()
     if (!member) continue
     const m = /^(\w+)\s*:\s*(.+)$/.exec(member)
@@ -79,13 +81,15 @@ function layoutStruct(name: string, body: string, file: string): { fields: Unifo
           `Uniform structs take f32/i32/u32 and their vec2/3/4 — pass a matrix as vec4 columns, ` +
           `an array as separate fields, a bool as an f32 of 0 or 1.`,
       )
-    offset = roundUp(offset, info.align)
+    const align = explicitAlign ? Math.max(info.align, Number(explicitAlign[1])) : info.align
+    const sizeBytes = explicitSize ? Math.max(info.size * 4, Number(explicitSize[1])) : info.size * 4
+    offset = roundUp(offset, align)
     fields.push({ name: m[1], offset, size: info.size, kind: info.kind })
-    offset += info.size * 4
-    maxAlign = Math.max(maxAlign, info.align)
+    offset += sizeBytes
+    maxAlign = Math.max(maxAlign, align)
   }
   // A uniform-space struct is 16-aligned however small its members are.
-  return { fields, byteSize: roundUp(offset, Math.max(16, maxAlign)) }
+  return { fields, byteSize: Math.max(16, roundUp(offset, Math.max(16, maxAlign))) }
 }
 
 export function reflect(source: string, file = 'shader'): Reflection {

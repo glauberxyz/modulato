@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Cookies } from './cookies'
 
 export interface ActionContext {
@@ -85,11 +85,21 @@ export function useFormAction<T>(ref: Action<T>): FormAction<T> {
   const [state, setState] = useState<FormActionPhase>('idle')
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const reqId = useRef(0)
+  const mounted = useRef(true)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault()
       const form = new FormData(event.currentTarget)
+      const id = ++reqId.current
       setState('pending')
       setError(null)
       void fetch(ref.url, {
@@ -98,17 +108,24 @@ export function useFormAction<T>(ref: Action<T>): FormAction<T> {
         headers: { accept: 'application/json' },
       })
         .then(async (res) => {
-          const body = (await res.json()) as { ok: boolean; data?: T; error?: string }
-          if (body.ok) {
+          let body: { ok?: boolean; data?: T; error?: string } | null = null
+          try {
+            body = (await res.json()) as { ok?: boolean; data?: T; error?: string }
+          } catch {
+            body = null
+          }
+          if (!mounted.current || id !== reqId.current) return
+          if (body?.ok) {
             setData(body.data ?? null)
             setState('ok')
           } else {
-            setError(body.error ?? `request failed (${res.status})`)
+            setError(body?.error ?? `request failed (${res.status})`)
             setState('error')
           }
         })
         .catch((err: unknown) => {
-          setError(String(err))
+          if (!mounted.current || id !== reqId.current) return
+          setError(err instanceof Error ? err.message : String(err))
           setState('error')
         })
     },
@@ -116,6 +133,7 @@ export function useFormAction<T>(ref: Action<T>): FormAction<T> {
   )
 
   const reset = useCallback(() => {
+    reqId.current += 1
     setState('idle')
     setData(null)
     setError(null)
