@@ -1,0 +1,124 @@
+@use '../styles/typography' as type;
+
+.palette-demo {
+  &__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+
+    @media (max-width: 520px) {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  &__rows {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 10px 4px 4px;
+    border-radius: 999px;
+    background: var(--bg);
+  }
+
+  &__swatch {
+    position: relative;
+    width: 26px;
+    height: 26px;
+    margin-right: 8px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px var(--rule);
+    cursor: pointer;
+
+    input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: pointer;
+    }
+  }
+
+  &__dashes,
+  &__value {
+    @include type.code;
+    color: var(--muted);
+  }
+
+  &__name {
+    @include type.code;
+    flex: 1;
+    min-width: 0;
+    padding: 2px 0;
+    border: 0;
+    border-bottom: 1px dotted transparent;
+    outline: 0;
+    background: none;
+    color: var(--fg);
+
+    &:hover, &:focus { border-bottom-color: var(--muted); }
+  }
+
+  &__note {
+    @include type.small;
+    min-height: 1.4em;
+    margin-top: 4px;
+    padding-left: 4px;
+    color: var(--muted);
+  }
+
+  &__card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 20px;
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px var(--rule);
+    transition: background 0.2s, color 0.2s;
+  }
+
+  &__eyebrow { @include type.label; }
+  &__title { @include type.subheading; }
+  &__text { @include type.small; }
+
+  &__button {
+    @include type.small;
+    margin-top: 8px;
+    padding: 6px 14px;
+    border-radius: 999px;
+  }
+
+  &__code {
+    margin: 16px 0 0;
+    padding: 12px 16px 14px;
+    border-radius: 10px;
+    background: var(--bg);
+    overflow-x: auto;
+
+    code {
+      @include type.code;
+      white-space: pre;
+      padding: 0;
+      background: none;
+    }
+
+    .ui-code__comment { color: var(--muted); }
+    .ui-code__string { color: color-mix(in srgb, var(--fg) 70%, var(--muted)); }
+    .ui-code__keyword { font-weight: 700; }
+  }
+
+  &__file {
+    @include type.small;
+    display: block;
+    margin-bottom: 8px;
+    color: var(--muted);
+  }
+}

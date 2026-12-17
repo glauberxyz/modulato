@@ -1,0 +1,97 @@
+@use '../styles/typography' as type;
+
+.terminal-demo {
+  .ui-demo__stage { padding: 16px; }
+
+  &__window {
+    border-radius: 10px;
+    background: var(--bg);
+    box-shadow: 0 0 0 1px var(--rule);
+    overflow: hidden;
+  }
+
+  &__bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  &__title {
+    @include type.label;
+    color: var(--muted);
+  }
+
+  &__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+
+    button {
+      @include type.code;
+      padding: 2px 10px;
+      border: 1px solid var(--rule);
+      border-radius: 999px;
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+      transition: color 0.2s, border-color 0.2s, background 0.2s;
+
+      &:hover { color: var(--fg); border-color: var(--fg); }
+      &[data-active] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+    }
+  }
+
+  &__replay {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    margin-left: auto;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+
+    &:hover { color: var(--fg); background: var(--wash); }
+  }
+
+  &__body {
+    height: 236px;
+    padding: 14px 16px;
+    overflow: auto;
+    scrollbar-width: none;
+  }
+
+  &__line {
+    @include type.code;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--fg);
+
+    &--muted { color: var(--muted); }
+    &--ok { font-weight: 700; }
+    &--prompt { font-weight: 700; margin-bottom: 6px; }
+    &--tool { margin-top: 6px; font-weight: 700; }
+    &--add { background: var(--wash); font-weight: 700; }
+    &--del { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--rule); }
+  }
+
+  &__sigil { color: var(--muted); font-weight: 400; }
+
+  &__caret {
+    display: inline-block;
+    width: 7px;
+    height: 1.1em;
+    vertical-align: text-bottom;
+    background: var(--fg);
+    animation: terminal-demo-blink 1s steps(1) infinite;
+  }
+}
+
+@keyframes terminal-demo-blink {
+  50% { opacity: 0; }
+}

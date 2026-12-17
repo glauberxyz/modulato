@@ -1,0 +1,134 @@
+@use '../styles/typography' as type;
+
+.shell-demo {
+  .mini-browser__body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  // Dashed outlines naming the two halves.
+  &__shell,
+  &__outlet {
+    position: relative;
+    border: 1px dashed var(--rule);
+    border-radius: 8px;
+
+    &::after {
+      @include type.label;
+      content: attr(data-label);
+      position: absolute;
+      top: -7px;
+      right: 10px;
+      padding: 0 6px;
+      background: var(--bg);
+      color: var(--muted);
+      text-transform: none;
+      letter-spacing: 0;
+    }
+  }
+
+  &__shell {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 10px 10px 8px;
+  }
+
+  &__nav {
+    position: relative;
+    display: flex;
+
+    button {
+      @include type.small;
+      position: relative;
+      z-index: 1;
+      padding: 5px 12px;
+      border: 0;
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+      transition: color 0.3s;
+
+      &[data-active] { color: var(--bg); }
+      &:not([data-active]):hover { color: var(--fg); }
+    }
+  }
+
+  &__bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--fg);
+    transition:
+      transform 0.5s cubic-bezier(0.16, 1, 0.3, 1),
+      width 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  &__clock {
+    @include type.code;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+
+    i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--fg);
+      animation: shell-demo-pulse 1s infinite;
+    }
+
+    &--page {
+      margin-top: auto;
+    }
+  }
+
+  &__outlet {
+    height: 180px;
+    overflow: hidden;
+  }
+
+  &__page {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+    padding: 18px;
+    animation: shell-demo-in 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  &__title {
+    @include type.heading;
+    margin: 0 0 4px;
+  }
+
+  &__line {
+    display: block;
+    width: 80%;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--wash);
+
+    &--short { width: 50%; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &__page, &__clock i { animation: none; }
+  }
+}
+
+@keyframes shell-demo-in {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
+@keyframes shell-demo-pulse {
+  50% { opacity: 0.25; }
+}

@@ -2,15 +2,21 @@
 
 .home {
   position: relative;
-  min-height: 100dvh;
-  display: flex;
-  justify-content: center;
-  align-items: flex-end;
-  padding: 32px 24px 80px;
-  color: black;
+  background: var(--bg);
+  color: var(--fg);
+
+  // The first screen: the halftone scene with the column at its foot.
+  &__hero {
+    position: relative;
+    min-height: 100dvh;
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    padding: 32px 24px 80px;
+  }
 
   &__scene {
-    position: fixed;
+    position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
@@ -125,6 +131,95 @@
       svg {
         translate: 0 0.5px;
       }
+    }
+  }
+
+  // ── The five points ─────────────────────────────────────────────────
+  &__points {
+    padding: 120px 24px 40px;
+  }
+
+  &__point {
+    max-width: 960px;
+    margin: 0 auto 160px;
+
+    @media (max-width: 767px) {
+      margin-bottom: 112px;
+    }
+  }
+
+  &__point-head {
+    max-width: 560px;
+    margin: 0 auto 40px;
+    text-align: center;
+  }
+
+  &__point-name {
+    @include type.label;
+    margin: 0 0 16px;
+    color: var(--muted);
+  }
+
+  &__point-title {
+    @include type.display;
+    margin: 0;
+  }
+
+  &__point-text {
+    @include type.tagline;
+    margin: 16px 0 0;
+  }
+
+  &__point-link,
+  &__end-docs {
+    @include type.copy;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 20px;
+    color: var(--fg);
+    text-decoration: none;
+    border-bottom: 1px solid var(--rule);
+    transition: border-color 0.25s;
+
+    &:hover { border-color: var(--fg); }
+  }
+
+  &__point-demo {
+    // Demos bring their own frame; on the landing page they get a wider one.
+    > .ui-demo { margin: 0; }
+  }
+
+  // ── The end ─────────────────────────────────────────────────────────
+  &__end {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 40px 24px 160px;
+    text-align: center;
+  }
+
+  &__end-title {
+    @include type.display;
+    max-width: 640px;
+    margin: 0 0 32px;
+  }
+
+  &__end-command {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 10px 10px 20px;
+    border: 1px dotted var(--fg);
+    border-radius: 999px;
+
+    code {
+      @include type.copy;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 480px) {
+      code { white-space: normal; }
     }
   }
 }
