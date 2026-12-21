@@ -204,6 +204,9 @@ const isFluid = (value: unknown): value is FluidValue =>
 
 /** A CSS identifier fragment — variable names are built from author keys. */
 const safeKey = (key: string) => key.replace(/[^a-zA-Z0-9_-]/g, '-')
+/** Strip characters that could break out of a CSS declaration, rule, or <style>. */
+const safeCssValue = (value: string) => value.replace(/[{};\r\n]|<\//g, '')
+const safeCssHeader = (value: string) => value.replace(/[{}@\r\n]|<\//g, '')
 
 /** The CSS initial root font size — the constant a design's px are drawn at. */
 const ROOT_PX = 16
@@ -267,7 +270,7 @@ function fluidCss(value: FluidValue, spec: TypographySpec): string {
 function sizeCss(value: TypeValue, spec: TypographySpec): string {
   if (isFluid(value)) return fluidCss(value, spec)
   if (typeof value === 'number') return remFrom(value)
-  return value
+  return safeCssValue(value)
 }
 
 /**
@@ -280,9 +283,9 @@ function resolveField(
   value: TypeValue,
   spec: TypographySpec,
 ): string {
-  if (field === 'font' && typeof value === 'string' && spec.fonts?.[value] !== undefined)
+  if (field === 'font' && typeof value === 'string' && spec.fonts && Object.hasOwn(spec.fonts, value))
     return `var(--type-font-${safeKey(value)})`
-  if (field === 'size' && typeof value === 'string' && spec.scale?.[value] !== undefined)
+  if (field === 'size' && typeof value === 'string' && spec.scale && Object.hasOwn(spec.scale, value))
     return `var(--type-size-${safeKey(value)})`
   // A size is a length, and the framework owns which unit that length ships
   // in — a number, a fluid pair or a raw string all go through one place.
@@ -295,7 +298,7 @@ function resolveField(
     if (field === 'tracking') return `${value}em`
     return String(value)
   }
-  return value as string
+  return safeCssValue(value as string)
 }
 
 function styleVars(
@@ -343,7 +346,7 @@ export function typeCss(
 
   const root: string[] = []
   for (const [name, stack] of Object.entries(spec.fonts ?? {}))
-    root.push(`  --type-font-${safeKey(name)}: ${stack};`)
+    root.push(`  --type-font-${safeKey(name)}: ${safeCssValue(stack)};`)
   for (const [name, size] of Object.entries(spec.scale ?? {}))
     root.push(`  --type-size-${safeKey(name)}: ${sizeCss(size, spec)};`)
   for (const [name, style] of Object.entries(spec.styles))
@@ -357,7 +360,7 @@ export function typeCss(
         `  ${property}: var(--type-${key}-${suffix}, ${fallback});`,
     )
     // Declared last so it survives the class being composed into another rule.
-    decls.push(`  ${TYPE_MARKER}: ${name};`)
+    decls.push(`  ${TYPE_MARKER}: ${key};`)
     lines.push(`.type-${key} {\n${decls.join('\n')}\n}`)
   }
 
@@ -365,23 +368,26 @@ export function typeCss(
   // :root variables, so among two queries that both match, source order is
   // what decides — and that order is the author's, not this file's.
   for (const [bp, query] of Object.entries(breakpoints ?? {})) {
+    const safeQuery = safeCssHeader(query)
+    if (!safeQuery) continue
     const inner: string[] = []
     for (const [name, style] of Object.entries(spec.styles)) {
-      const block = style[bp]
+      const block = Object.hasOwn(style, bp) ? style[bp] : undefined
       if (!isPlainObject(block) || isFluid(block)) continue
       inner.push(...styleVars(name, block as TypeStyle, spec, '    '))
     }
-    if (inner.length) lines.push(`@media ${query} {\n  :root {\n${inner.join('\n')}\n  }\n}`)
+    if (inner.length) lines.push(`@media ${safeQuery} {\n  :root {\n${inner.join('\n')}\n  }\n}`)
   }
 
   for (const [selector, override] of Object.entries(spec.overrides ?? {})) {
+    const safeSel = safeCssHeader(selector)
     const { style, ...fields } = override
     // An override with no style names no variables — there is nothing it could
     // set. Skipped rather than guessed: writing `font-size` directly here
     // would be the specificity fight this design exists to avoid.
-    if (!style || !spec.styles[style]) continue
+    if (!safeSel || !style || !Object.hasOwn(spec.styles, style)) continue
     const vars = styleVars(style, fields as TypeStyle, spec, '  ')
-    if (vars.length) lines.push(`${selector} {\n${vars.join('\n')}\n}`)
+    if (vars.length) lines.push(`${safeSel} {\n${vars.join('\n')}\n}`)
   }
 
   return lines.join('\n')

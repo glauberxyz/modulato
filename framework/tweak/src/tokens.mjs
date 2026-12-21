@@ -50,21 +50,30 @@ export function scanMotionFiles(root) {
 /** Validate a root-relative token-module id and return its absolute path. */
 export function resolveMotionFile(root, file) {
   if (typeof file !== 'string') throw new Error('file must be a string')
-  const abs = path.resolve(root, `.${path.sep}${file.replace(/^\//, '')}`)
+  const normRoot = path.resolve(root)
+  const abs = path.resolve(normRoot, `.${path.sep}${file.replace(/^\/+/, '')}`)
   const base = path.basename(abs)
+  if (!abs.startsWith(normRoot + path.sep))
+    throw new Error(`not a token module in this project: ${file}`)
+  const rel = path.relative(normRoot, abs).split(path.sep)
+  if (rel.some((seg) => seg === 'node_modules' || seg.startsWith('.')))
+    throw new Error(`not a token module in this project: ${file}`)
   // type.ts and color.ts are the SITE-WIDE ones only: a stray pages/x/type.ts
   // is not a token module, and writing to it would be writing to a file
   // nothing reads. Both spellings count — `tokens/` and the legacy root.
   const isSiteSingleton =
     (base === 'type.ts' || base === 'color.ts') &&
-    (abs === path.join(root, 'tokens', base) || abs === path.join(root, base))
-  if (
-    !abs.startsWith(root + path.sep) ||
-    !(base === 'motion.ts' || base.endsWith('.motion.ts') || isSiteSingleton) ||
-    !fs.existsSync(abs)
-  )
+    (abs === path.join(normRoot, 'tokens', base) || abs === path.join(normRoot, base))
+  // motion.ts / *.motion.ts live only at the site root/tokens or under pages/ / transitions/.
+  const isMotionFile =
+    (base === 'motion.ts' || base.endsWith('.motion.ts')) &&
+    (abs === path.join(normRoot, 'tokens', 'motion.ts') ||
+      abs === path.join(normRoot, 'motion.ts') ||
+      rel[0] === 'pages' ||
+      rel[0] === 'transitions')
+  if (!(isMotionFile || isSiteSingleton) || !fs.existsSync(abs) || !fs.statSync(abs).isFile())
     throw new Error(`not a token module in this project: ${file}`)
-  const realRoot = fs.realpathSync(root)
+  const realRoot = fs.realpathSync(normRoot)
   const realAbs = fs.realpathSync(abs)
   if (!realAbs.startsWith(realRoot + path.sep))
     throw new Error(`not a token module in this project: ${file}`)
@@ -133,6 +142,7 @@ function evalLiteral(node) {
       const out = {}
       for (const prop of node.properties) {
         if (prop.type !== 'ObjectProperty' && prop.type !== 'Property') continue
+        if (prop.computed) continue
         const key =
           prop.key.type === 'Identifier' ? prop.key.name : String(prop.key.value)
         const value = evalLiteral(prop.value)
@@ -160,9 +170,17 @@ function evalLiteral(node) {
 
 /** A CSS custom-property name, without the leading dashes. */
 const VALID_NAME = /^[a-zA-Z_][a-zA-Z0-9_-]*$/
-// A token path walks a live object: through magicast, `node.__proto__` is
-// Object.prototype, so these segments would write into the dev server process.
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+// A token path walks a magicast proxy: `__proto__` reaches Object.prototype,
+// and `$ast`/`$type`/`__magicast_proxy`/`toJSON` expose raw Recast AST nodes
+// whose mutation would emit arbitrary code into token modules.
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toJSON'])
+const isSafeTokenKey = (key) =>
+  typeof key === 'string' &&
+  key.length > 0 &&
+  !UNSAFE_KEYS.has(key) &&
+  !(key in Object.prototype) &&
+  !key.startsWith('$') &&
+  !key.startsWith('__magicast')
 
 /** `text` with comment contents blanked to spaces, so offsets still line up. */
 function blankComments(text) {
@@ -193,16 +211,25 @@ function blankComments(text) {
 }
 
 /** Files a `var(--name)` could plausibly appear in. */
-const REFERENCING = ['.scss', '.css', '.sass', '.ts', '.tsx', '.js', '.jsx']
+const STYLESHEETS = new Set(['.scss', '.css', '.sass'])
+const REFERENCING = new Set(['.scss', '.css', '.sass', '.ts', '.tsx', '.js', '.jsx'])
 
-function walkProject(dir, out = []) {
+function walkProject(dir, realRoot, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+    if (entry.isSymbolicLink()) continue
     const abs = path.join(dir, entry.name)
     if (entry.isDirectory()) {
       if (entry.name === 'dist' || entry.name === 'build') continue
-      walkProject(abs, out)
-    } else if (REFERENCING.includes(path.extname(entry.name))) out.push(abs)
+      walkProject(abs, realRoot, out)
+    } else if (entry.isFile() && REFERENCING.has(path.extname(entry.name))) {
+      try {
+        const real = fs.realpathSync(abs)
+        if (real.startsWith(realRoot + path.sep)) out.push(abs)
+      } catch {
+        /* unreadable or broken path — skip */
+      }
+    }
   }
   return out
 }
@@ -232,15 +259,21 @@ export function renameColor(root, from, to) {
     throw new Error('from and to must be strings')
   const oldName = from.replace(/^--/, '')
   const newName = to.replace(/^--/, '')
-  if (!VALID_NAME.test(oldName) || !VALID_NAME.test(newName))
+  if (
+    !VALID_NAME.test(oldName) ||
+    !VALID_NAME.test(newName) ||
+    UNSAFE_KEYS.has(oldName) ||
+    UNSAFE_KEYS.has(newName)
+  )
     throw new Error(
       `not a usable custom-property name: "${to}" — letters, digits, _ and - only, starting with a letter`,
     )
   if (oldName === newName) return { renamed: 0, files: [] }
 
-  const colorFile = singleton(root, 'color')
+  const normRoot = path.resolve(root)
+  const colorFile = singleton(normRoot, 'color')
   if (!colorFile) throw new Error('no color.ts in this project')
-  const abs = resolveMotionFile(root, colorFile)
+  const abs = resolveMotionFile(normRoot, colorFile)
   const source = fs.readFileSync(abs, 'utf8')
 
   // Scope the key rename to the colors({...}) literal, so a color NAMED in a
@@ -303,20 +336,27 @@ export function renameColor(root, from, to) {
   )
 
   const readRe = new RegExp(`(var\\(\\s*--)${oldName}(?![\\w-])`, 'g')
-  const declRe = new RegExp(`(--)${oldName}(?![\\w-])(\\s*:)`, 'g')
+  const cssDeclRe = new RegExp(`(--)${oldName}(?![\\w-])(\\s*:)`, 'g')
+  // In JS/TS, only quoted custom-property keys (`'--ink': ...`) are CSS
+  // declarations — bare `--ink :` could be a decrement inside a ternary.
+  const jsDeclRe = new RegExp(`((['"])--)${oldName}(\\2\\s*:)`, 'g')
+  const realRoot = fs.realpathSync(normRoot)
   const files = []
   let renamed = 0
   // color.ts itself is walked too (its key is already renamed above): an
   // alias like `rule: 'var(--muted)'` is a read like any other.
-  for (const file of walkProject(root)) {
+  for (const file of walkProject(normRoot, realRoot)) {
     const text = fs.readFileSync(file, 'utf8')
     let hits = 0
+    const isStyle = STYLESHEETS.has(path.extname(file))
     const next = text
-      .replace(readRe, (...m) => (hits += 1, `${m[1]}${newName}`))
-      .replace(declRe, (...m) => (hits += 1, `${m[1]}${newName}${m[2]}`))
+      .replace(readRe, (...m) => ((hits += 1), `${m[1]}${newName}`))
+      .replace(isStyle ? cssDeclRe : jsDeclRe, (...m) =>
+        isStyle ? ((hits += 1), `${m[1]}${newName}${m[2]}`) : ((hits += 1), `${m[1]}${newName}${m[3]}`),
+      )
     if (!hits) continue
     fs.writeFileSync(file, next)
-    files.push({ file: `/${path.relative(root, file).split(path.sep).join('/')}`, hits })
+    files.push({ file: `/${path.relative(normRoot, file).split(path.sep).join('/')}`, hits })
     renamed += hits
   }
   return { renamed, files }
@@ -348,8 +388,9 @@ export function writeTokens(root, file, changes) {
     if (
       !Array.isArray(tokenPath) ||
       !tokenPath.length ||
-      !tokenPath.every((k) => typeof k === 'string' && !UNSAFE_KEYS.has(k)) ||
-      !['number', 'string', 'boolean'].includes(typeof value)
+      !tokenPath.every(isSafeTokenKey) ||
+      !['number', 'string', 'boolean'].includes(typeof value) ||
+      (typeof value === 'number' && !Number.isFinite(value))
     )
       continue
     // Missing intermediate objects are CREATED. The one caller that needs it
@@ -359,13 +400,14 @@ export function writeTokens(root, file, changes) {
     // specified by the request, so nothing is invented here that the caller
     // did not name.
     let node = target
-    let ok = true
+    let ok = Boolean(node && typeof node === 'object' && node.$type === 'object')
     for (const key of tokenPath.slice(0, -1)) {
+      if (!ok) break
       if (node[key] === undefined) node[key] = {}
       node = node[key]
-      // A segment that exists but is a string or a number: overwriting it with
-      // a container would silently destroy a real value.
-      if (!node || typeof node !== 'object') {
+      // Every hop must stay on a magicast object proxy — never a raw AST node,
+      // array, or primitive value.
+      if (!node || typeof node !== 'object' || node.$type !== 'object') {
         ok = false
         break
       }
@@ -375,6 +417,7 @@ export function writeTokens(root, file, changes) {
     applied.push(tokenPath.join('.'))
   }
 
+  if (!applied.length) return applied
   const { code } = generateCode(mod, { format: detectFormat(source) })
   // Recast drops a trailing newline when it reprints; a file that had one
   // keeps it, so a save never shows up as a spurious no-newline-at-EOF.

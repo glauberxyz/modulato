@@ -59,10 +59,14 @@ function collectLeaves(
   return out
 }
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function getAt(node: unknown, path: string[]): unknown {
   let current = node
   for (const key of path) {
+    if (UNSAFE_KEYS.has(key)) return undefined
     if (!current || typeof current !== 'object') return undefined
+    if (!Object.hasOwn(current, key)) return undefined
     current = (current as Record<string, unknown>)[key]
   }
   return current
@@ -78,15 +82,13 @@ function getAt(node: unknown, path: string[]): unknown {
  * segment exists and is not an object, since overwriting a real value with a
  * container would silently destroy it.
  */
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-
 function ensureAt(node: unknown, path: string[]): Record<string, unknown> | null {
   let current = node
   for (const key of path) {
     if (UNSAFE_KEYS.has(key)) return null
     if (!current || typeof current !== 'object' || Array.isArray(current)) return null
     const parent = current as Record<string, unknown>
-    const next = parent[key]
+    const next = Object.hasOwn(parent, key) ? parent[key] : undefined
     if (next === undefined) parent[key] = {}
     else if (isLeaf(next) || Array.isArray(next)) return null
     current = parent[key]
@@ -99,10 +101,12 @@ function ensureAt(node: unknown, path: string[]): Record<string, unknown> | null
 /** Copy `next`'s values into `target` without changing `target`'s identity. */
 function assignInPlace(target: Record<string, unknown>, next: Record<string, unknown>) {
   for (const key of Object.keys(target)) {
-    if (!(key in next)) delete target[key]
+    if (UNSAFE_KEYS.has(key)) continue
+    if (!Object.hasOwn(next, key)) delete target[key]
   }
   for (const [key, value] of Object.entries(next)) {
-    const existing = target[key]
+    if (UNSAFE_KEYS.has(key)) continue
+    const existing = Object.hasOwn(target, key) ? target[key] : undefined
     if (
       value &&
       typeof value === 'object' &&
@@ -261,9 +265,10 @@ export function createTokenRegistry(): TokenRegistry {
     resetLeaf(file, path) {
       const entry = registry.get(file)
       if (!entry || !path.length) return
+      const key = path[path.length - 1]
+      if (UNSAFE_KEYS.has(key)) return
       const parent = getAt(entry.tokens, path.slice(0, -1))
       if (!parent || typeof parent !== 'object') return
-      const key = path[path.length - 1]
       const original = getAt(entry.original, path)
       // A leaf the file never had (a freshly-created override) resets by
       // disappearing. Leaving it at its current value would make the dot

@@ -51,14 +51,27 @@ function write(root, relPath, content, queued) {
  * different name without cleaning up partial output first.
  */
 function commit(root, queued) {
+  const realRoot = fs.realpathSync(path.resolve(root))
   for (const { relPath } of queued) {
-    if (fs.existsSync(path.resolve(root, relPath)))
+    const abs = path.resolve(realRoot, relPath)
+    if (!abs.startsWith(realRoot + path.sep))
+      fail(`${relPath} escapes project root — refusing to write (nothing was created)`)
+    // lstatSync catches dangling symlinks (which fs.existsSync misses).
+    let exists = false
+    try {
+      fs.lstatSync(abs)
+      exists = true
+    } catch {}
+    if (exists)
       fail(`${relPath} already exists — refusing to overwrite (nothing was created)`)
   }
   for (const { relPath, content } of queued) {
-    const abs = path.resolve(root, relPath)
-    fs.mkdirSync(path.dirname(abs), { recursive: true })
-    fs.writeFileSync(abs, content)
+    const abs = path.resolve(realRoot, relPath)
+    const dir = path.dirname(abs)
+    fs.mkdirSync(dir, { recursive: true })
+    if (!fs.realpathSync(dir).startsWith(realRoot))
+      fail(`${relPath} parent escapes project root — refusing to write`)
+    fs.writeFileSync(abs, content, { flag: 'wx' })
   }
   return queued.map(({ relPath }) => relPath)
 }
@@ -117,7 +130,7 @@ ${
     root,
     `pages/${routeId}/styles.scss`,
     `.${className} {
-  padding: 10rem 6vw 6rem;
+  padding: 160px 6vw 96px;
 
   &__title {
     margin: 0;

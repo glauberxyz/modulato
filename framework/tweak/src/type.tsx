@@ -543,6 +543,12 @@ function Popup({
   const [selector, setSelector] = useState(target.selectors[0] ?? '')
   const [status, setStatus] = useState('')
 
+  useEffect(() => {
+    setScope('style')
+    setSelector(target.selectors[0] ?? '')
+    setStatus('')
+  }, [target.el])
+
   // The card's own height, measured rather than assumed: it depends on which
   // rows and notes are showing, and a guessed constant left Save below the
   // fold for text sitting low in the window.
@@ -663,7 +669,12 @@ function Popup({
           <button
             className="mt-1 block max-w-full cursor-pointer truncate text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
             title="open in editor"
-            onClick={() => void openInEditor(target.source as string)}
+            onClick={() => {
+              void openInEditor(target.source as string).catch((error) => {
+                setStatus(`open failed: ${error instanceof Error ? error.message : String(error)}`)
+                setTimeout(() => setStatus(''), 2500)
+              })
+            }}
           >
             {target.source}
           </button>

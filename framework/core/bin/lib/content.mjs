@@ -23,10 +23,17 @@ export function loadEnvFiles(root) {
       if (fromRealEnv.has(key)) continue // an exported var beats any file
       let value = rawValue
       if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      )
+        value.length >= 2 &&
+        ((value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'")))
+      ) {
+        const quote = value[0]
         value = value.slice(1, -1)
+        if (quote === '"') value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r')
+      } else {
+        const commentAt = value.search(/\s+#/)
+        if (commentAt !== -1) value = value.slice(0, commentAt).trimEnd()
+      }
       process.env[key] = value // .env.local (loaded second) overrides .env
     }
   }
@@ -113,9 +120,9 @@ export {}
  * The snapshot feeds page loaders (typed as \`content\`); commit it so
  * builds are reproducible without content-source credentials.
  */
-export async function pullContent(root, { typegen = true } = {}) {
+export async function pullContent(root, { typegen = true, config: loadedConfig } = {}) {
   loadEnvFiles(root)
-  const config = await loadModulatoConfig(root)
+  const config = loadedConfig ?? (await loadModulatoConfig(root))
   const adapter = config.content
   if (!adapter || typeof adapter.pull !== 'function')
     throw new Error(
@@ -123,8 +130,10 @@ export async function pullContent(root, { typegen = true } = {}) {
     )
 
   const snapshot = await adapter.pull({ root })
-  if (!snapshot || typeof snapshot !== 'object')
-    throw new Error(`adapter "${adapter.name}" returned ${typeof snapshot}, expected an object`)
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot))
+    throw new Error(
+      `adapter "${adapter.name}" returned ${Array.isArray(snapshot) ? 'array' : typeof snapshot}, expected an object`,
+    )
 
   const outDir = path.join(root, '.modulato')
   fs.mkdirSync(outDir, { recursive: true })
@@ -155,18 +164,19 @@ export async function pullContent(root, { typegen = true } = {}) {
  */
 export async function refreshContentForBuild(root, { force = false, skip = false } = {}) {
   if (skip) return { status: 'skipped' }
+  loadEnvFiles(root)
+  let loadedConfig
   if (!force) {
-    // Read only the flag here — the adapter isn't used, so env need not be loaded.
+    if (!fs.existsSync(path.join(root, 'modulato.config.ts'))) return { status: 'disabled' }
     try {
-      const config = await loadModulatoConfig(root)
-      if (config.refetchOnBuild !== true) return { status: 'disabled' }
-    } catch {
-      return { status: 'disabled' } // no config → nothing to refresh
+      loadedConfig = await loadModulatoConfig(root)
+      if (loadedConfig.refetchOnBuild !== true) return { status: 'disabled' }
+    } catch (err) {
+      return { status: 'failed', error: err instanceof Error ? err.message : String(err) }
     }
   }
   try {
-    // pullContent loads .env then the config, so the adapter sees its credentials.
-    const result = await pullContent(root, { typegen: false })
+    const result = await pullContent(root, { typegen: false, config: loadedConfig })
     return { status: 'refreshed', adapter: result.adapter, keys: result.keys }
   } catch (err) {
     return { status: 'failed', error: err instanceof Error ? err.message : String(err) }

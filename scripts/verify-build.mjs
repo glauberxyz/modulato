@@ -46,7 +46,7 @@ try {
     let out = ''
     for (const entry of fs.readdirSync(dir, { withFileTypes: true, recursive: true })) {
       if (!entry.isFile() || !/\.(js|mjs|css)$/.test(entry.name)) continue
-      out += fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')
+      out += fs.readFileSync(path.join(entry.parentPath ?? entry.path, entry.name), 'utf8')
     }
     return out
   }

@@ -226,9 +226,12 @@ export function createWebGL2(
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size.width, size.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, next.data)
         } else {
           gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, options.flipY ?? true)
-          if (same) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, next)
-          else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, next)
-          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+          try {
+            if (same) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, next)
+            else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, next)
+          } finally {
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+          }
         }
         width = size.width
         height = size.height
@@ -241,7 +244,12 @@ export function createWebGL2(
         textures.delete(tex)
       },
     }
-    tex.update(source)
+    try {
+      tex.update(source)
+    } catch (error) {
+      gl.deleteTexture(handle)
+      throw error
+    }
     textures.add(tex)
     return tex
   }
@@ -293,6 +301,13 @@ export function createWebGL2(
     targets.add(t)
     return t
   }
+
+  let blank: GLTexture | null = null
+  let onContextLost: (() => void) | null = null
+  const lost = new Promise<void>((resolve) => {
+    onContextLost = () => resolve()
+    canvas.addEventListener('webglcontextlost', onContextLost, { once: true })
+  })
 
   async function pass(options: PassOptions): Promise<Pass> {
     const fragment = pickFragment(options.fragment, 'webgl2')
@@ -370,6 +385,7 @@ export function createWebGL2(
           )
             warnOnce(`${fragment.id ?? 'shader'} has no uniform \`${name}\` (or \`${aliases(name)[1]}\`).`)
         }
+        const filledUnits = new Set<number>()
         for (const [name, tex] of bound) {
           const key = aliases(name).find((n) => prog!.samplers.has(n))
           if (key === undefined) {
@@ -377,8 +393,19 @@ export function createWebGL2(
               warnOnce(`${fragment.id ?? 'shader'} has no sampler \`${name}\`.`)
             continue
           }
-          gl.activeTexture(gl.TEXTURE0 + prog.samplers.get(key)!)
+          const unit = prog.samplers.get(key)!
+          filledUnits.add(unit)
+          gl.activeTexture(gl.TEXTURE0 + unit)
           gl.bindTexture(gl.TEXTURE_2D, tex.handle)
+        }
+        // Bind a 1×1 transparent blank texture to any declared sampler the
+        // pass did not bind — avoids sampling stale textures from previous
+        // passes and prevents WebGL2 framebuffer feedback loops.
+        for (const unit of prog.samplers.values()) {
+          if (filledUnits.has(unit)) continue
+          blank ??= texture({ width: 1, height: 1, data: new Uint8Array(4) })
+          gl.activeTexture(gl.TEXTURE0 + unit)
+          gl.bindTexture(gl.TEXTURE_2D, blank.handle)
         }
         if (drawOptions.rect) gl.drawArrays(gl.TRIANGLES, 3, 6)
         else gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -412,6 +439,7 @@ export function createWebGL2(
   }
 
   return {
+    lost,
     pass,
     texture,
     target,
@@ -428,9 +456,14 @@ export function createWebGL2(
       return [...passes].map((p) => p.info())
     },
     dispose() {
+      if (onContextLost) {
+        canvas.removeEventListener('webglcontextlost', onContextLost)
+        onContextLost = null
+      }
       for (const p of [...passes]) p.dispose()
       for (const t of [...textures]) t.dispose()
       for (const t of [...targets]) t.dispose()
+      blank = null
       gl.deleteVertexArray(vao)
       gl.deleteBuffer(triangle)
     },

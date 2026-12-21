@@ -139,15 +139,19 @@ export function useViewport(): Viewport {
   }
 }
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
 function deepMerge(base: Record<string, unknown>, override: Record<string, unknown>) {
   for (const [key, value] of Object.entries(override)) {
+    if (UNSAFE_KEYS.has(key)) continue
+    const existing = Object.hasOwn(base, key) ? base[key] : undefined
     if (isPlainObject(value)) {
-      const target = isPlainObject(base[key])
-        ? (base[key] as Record<string, unknown>)
+      const target = isPlainObject(existing)
+        ? existing
         : ((base[key] = {}) as Record<string, unknown>)
       deepMerge(target, value)
     } else {
@@ -156,18 +160,33 @@ function deepMerge(base: Record<string, unknown>, override: Record<string, unkno
   }
 }
 
+function resolveBreakpoints(node: unknown, active: string, overrideKeys: Set<string>): unknown {
+  if (!isPlainObject(node)) return node
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(node)) {
+    if (UNSAFE_KEYS.has(key) || overrideKeys.has(key)) continue
+    out[key] = resolveBreakpoints(value, active, overrideKeys)
+  }
+  const activeOverride = Object.hasOwn(node, active) ? node[active] : undefined
+  if (isPlainObject(activeOverride)) deepMerge(out, activeOverride)
+  return out
+}
+
+function applyReduced(source: unknown, target: unknown, overrideKeys: Set<string>): void {
+  if (!isPlainObject(source) || !isPlainObject(target)) return
+  for (const [key, value] of Object.entries(source)) {
+    if (UNSAFE_KEYS.has(key) || overrideKeys.has(key)) continue
+    if (Object.hasOwn(target, key)) applyReduced(value, target[key], overrideKeys)
+  }
+  const reducedBlock = Object.hasOwn(source, 'reduced') ? source.reduced : undefined
+  if (isPlainObject(reducedBlock)) deepMerge(target, reducedBlock)
+}
+
 function resolveNode(node: unknown, active: string, reduced: boolean): unknown {
   if (!isPlainObject(node)) return node
   const overrideKeys = new Set([...Object.keys(breakpoints), 'desktop', 'reduced'])
-  const out: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(node)) {
-    if (overrideKeys.has(key)) continue
-    out[key] = resolveNode(value, active, reduced)
-  }
-  const activeOverride = node[active]
-  if (isPlainObject(activeOverride)) deepMerge(out, activeOverride)
-  if (reduced && isPlainObject(node.reduced))
-    deepMerge(out, node.reduced as Record<string, unknown>)
+  const out = resolveBreakpoints(node, active, overrideKeys)
+  if (reduced) applyReduced(node, out, overrideKeys)
   return out
 }
 

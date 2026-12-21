@@ -13,7 +13,7 @@ import { check, newBehavior, newIntro, newPage, newTransition, scanRoutes } from
 import { readTokens, scanMotionFiles, writeTokens } from '@modulato/tweak/tokens'
 
 const root = process.cwd()
-const devServer = process.env.MODULATO_DEV_SERVER ?? 'http://localhost:5173'
+const devServer = (process.env.MODULATO_DEV_SERVER ?? 'http://localhost:5173').replace(/\/+$/, '')
 
 const server = new McpServer({ name: 'modulato', version: '0.0.1' })
 
@@ -112,7 +112,13 @@ server.registerTool(
     inputSchema: {},
   },
   run(() =>
-    scanMotionFiles(root).map((file) => ({ file, tokens: readTokens(root, file) })),
+    scanMotionFiles(root).map((file) => {
+      try {
+        return { file, tokens: readTokens(root, file) }
+      } catch (error) {
+        return { file, error: String(error?.message ?? error) }
+      }
+    }),
   ),
 )
 

@@ -98,7 +98,8 @@ export function useFormAction<T>(ref: Action<T>): FormAction<T> {
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault()
-      const form = new FormData(event.currentTarget)
+      const submitter = (event.nativeEvent as SubmitEvent | undefined)?.submitter ?? null
+      const form = new FormData(event.currentTarget, submitter)
       const id = ++reqId.current
       setState('pending')
       setError(null)

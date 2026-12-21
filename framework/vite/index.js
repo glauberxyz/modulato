@@ -48,11 +48,28 @@ function refuseCrossSite(req, res) {
   // `same-site` is refused too: ports do not count toward a site, so any other
   // localhost dev server or app would otherwise pass. `none` is a typed URL.
   const site = req.headers['sec-fetch-site']
-  if (site === undefined || site === 'same-origin' || site === 'none') return false
-  res.statusCode = 403
-  res.setHeader('content-type', 'application/json')
-  res.end('{"ok":false,"error":"cross-origin request refused"}')
-  return true
+  if (site !== undefined) {
+    if (site === 'same-origin' || site === 'none') return false
+    res.statusCode = 403
+    res.setHeader('content-type', 'application/json')
+    res.end('{"ok":false,"error":"cross-origin request refused"}')
+    return true
+  }
+  // When `Sec-Fetch-Site` is omitted (older browsers, stripped headers) but an
+  // `Origin` header is present, verify it matches the request's Host.
+  const origin = req.headers.origin
+  if (origin !== undefined) {
+    try {
+      const originHost = new URL(origin).host
+      const expectedHost = req.headers['x-forwarded-host']?.split(',')[0].trim() || req.headers.host
+      if (expectedHost && originHost === expectedHost) return false
+    } catch {}
+    res.statusCode = 403
+    res.setHeader('content-type', 'application/json')
+    res.end('{"ok":false,"error":"cross-origin request refused"}')
+    return true
+  }
+  return false
 }
 
 const VIRTUAL = {
@@ -96,19 +113,21 @@ function shaderLang(file) {
 /**
  * Comments, blank lines and indentation out — nothing renamed, since a
  * uniform's name is how the page sets it. Newlines stay: GLSL's preprocessor
- * is line-based. WGSL block comments nest, hence the counter.
+ * is line-based. WGSL block comments nest; GLSL block comments do not.
  */
-function minifyShader(source) {
+function minifyShader(source, lang) {
+  const nest = lang === 'wgsl'
   let out = ''
   let depth = 0
   for (let i = 0; i < source.length; i++) {
     const two = source.slice(i, i + 2)
-    if (two === '/*') {
+    if (two === '/*' && (nest || depth === 0)) {
       depth++
       i++
     } else if (two === '*/' && depth) {
       depth--
       i++
+      if (depth === 0) out += ' '
     } else if (!depth && two === '//') {
       while (i < source.length && source[i] !== '\n') i++
       out += '\n'
@@ -133,7 +152,7 @@ function minifyShader(source) {
 function shaderModule(source, lang, file, root, isServe) {
   const id = `/${path.relative(root, file).split(path.sep).join('/')}`
   if (!isServe) {
-    return `export default ${JSON.stringify({ lang, code: minifyShader(source), version: 0 })}`
+    return `export default ${JSON.stringify({ lang, code: minifyShader(source, lang), version: 0 })}`
   }
   return [
     `const code = ${JSON.stringify(source)}`,
@@ -174,9 +193,23 @@ function abs(...segments) {
   return vite.normalizePath(path.resolve(...segments))
 }
 
+const CASE_INSENSITIVE_FS = process.platform === 'darwin' || process.platform === 'win32'
+
 /** `file` is inside `dir` (both normalized) — not merely sharing a prefix. */
 function isUnder(file, dir) {
+  if (CASE_INSENSITIVE_FS) return file.toLowerCase().startsWith(`${dir.toLowerCase()}/`)
   return file.startsWith(`${dir}/`)
+}
+
+function isServerActionFile(file, pagesDir) {
+  if (!isUnder(file, pagesDir)) return false
+  return CASE_INSENSITIVE_FS ? file.toLowerCase().endsWith('/server.ts') : file.endsWith('/server.ts')
+}
+
+/** Root-relative POSIX URL prefix for a configured directory (e.g. `/pages`). */
+function relPrefix(root, dir) {
+  const rel = path.relative(root, dir).split(path.sep).join('/')
+  return `/${rel.replace(/^\/+|\/+$/g, '')}`
 }
 
 /**
@@ -313,17 +346,27 @@ export default function modulato(options = {}) {
         this.addWatchFile(query.file)
         return assetModule(query, root)
       }
-      if (id === VIRTUAL.manifest) return generateManifest(pagesDir)
-      if (id === VIRTUAL.transitions) return generateTransitions(transitionsDir, pagesDir)
+      if (id === VIRTUAL.manifest) return generateManifest(pagesDir, relPrefix(root, pagesDir))
+      if (id === VIRTUAL.transitions)
+        return generateTransitions(transitionsDir, pagesDir, relPrefix(root, transitionsDir))
       if (id === VIRTUAL.jsxDev) return generateJsxDevRuntime(root)
-      if (id === VIRTUAL.intros) return generateIntros(pagesDir, root)
-      if (id === VIRTUAL.behaviors) return generateBehaviors(behaviorsDir)
+      if (id === VIRTUAL.intros) return generateIntros(pagesDir, root, relPrefix(root, pagesDir))
+      if (id === VIRTUAL.behaviors)
+        return generateBehaviors(behaviorsDir, relPrefix(root, behaviorsDir))
       if (id === VIRTUAL.content) {
         const snapshot = path.join(root, CONTENT_SNAPSHOT)
-        const json = fs.existsSync(snapshot) ? fs.readFileSync(snapshot, 'utf8') : '{}'
-        return `export default ${json}\n`
+        const raw = fs.existsSync(snapshot) ? fs.readFileSync(snapshot, 'utf8') : '{}'
+        let parsed
+        try {
+          parsed = JSON.parse(raw)
+        } catch (error) {
+          throw new Error(
+            `[modulato] invalid JSON in ${CONTENT_SNAPSHOT}: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+        return `export default ${JSON.stringify(parsed)}\n`
       }
-      if (id === VIRTUAL.actions) return generateActions(pagesDir)
+      if (id === VIRTUAL.actions) return generateActions(pagesDir, relPrefix(root, pagesDir))
       if (id === VIRTUAL.breakpoints)
         return extractConfigStringMap(root, this, 'breakpoints').then(
           (bp) => `export default ${JSON.stringify(bp)}\n`,
@@ -466,7 +509,7 @@ export default function modulato(options = {}) {
       // replaced with URL-only stubs (handler code and secrets never ship);
       // on the SERVER the real exports are decorated with their URLs so
       // SSR-rendered forms carry a working action attribute (no-JS support).
-      if (isUnder(file, pagesDir) && file.endsWith('/server.ts')) {
+      if (isServerActionFile(file, pagesDir)) {
         const route = path
           .relative(pagesDir, path.dirname(file))
           .split(path.sep)
@@ -777,7 +820,13 @@ export default function modulato(options = {}) {
                 abs(root, 'app.tsx'),
                 abs(pagesDir, routeId, 'page.tsx'),
               ])
-              if (css) withCss = html.replace('</head>', () => `${css}</head>`)
+              if (css) {
+                const closeHead = html.lastIndexOf('</head>')
+                withCss =
+                  closeHead === -1
+                    ? html
+                    : `${html.slice(0, closeHead)}${css}${html.slice(closeHead)}`
+              }
             }
 
             const transformed = await server.transformIndexHtml(url, withCss)
@@ -799,7 +848,7 @@ export default function modulato(options = {}) {
 }
 
 /** Scan pagesDir for folders containing page.tsx and emit the route manifest. */
-function generateManifest(pagesDir) {
+function generateManifest(pagesDir, pagesPrefix = '/pages') {
   const routes = []
   const walk = (dir, prefix) => {
     if (!fs.existsSync(dir)) return
@@ -816,7 +865,7 @@ function generateManifest(pagesDir) {
   walk(pagesDir, '')
 
   const entries = routes.map((route) => {
-    const base = `/pages/${route.id}`
+    const base = `${pagesPrefix}/${route.id}`
     const config = route.hasConfig
       ? `, config: () => import(${JSON.stringify(`${base}/config.ts`)})`
       : ''
@@ -835,7 +884,7 @@ function generateManifest(pagesDir) {
  * legacy dot/bracket encoding (`home__work.[slug].ts`) still resolves.
  * `default.ts` is the fallback for unmatched pairs.
  */
-function generateTransitions(transitionsDir, pagesDir) {
+function generateTransitions(transitionsDir, pagesDir, transitionsPrefix = '/transitions') {
   const resolveId = routeIdResolver(pagesDir)
   const entries = []
   let hasDefault = false
@@ -856,9 +905,9 @@ function generateTransitions(transitionsDir, pagesDir) {
   }
   const lines = entries.map(
     (e) =>
-      `  { from: ${JSON.stringify(e.from)}, to: ${JSON.stringify(e.to)}, load: () => import(${JSON.stringify(`/transitions/${e.file}`)}) },`,
+      `  { from: ${JSON.stringify(e.from)}, to: ${JSON.stringify(e.to)}, load: () => import(${JSON.stringify(`${transitionsPrefix}/${e.file}`)}) },`,
   )
-  const fallback = hasDefault ? `() => import('/transitions/default.ts')` : 'null'
+  const fallback = hasDefault ? `() => import(${JSON.stringify(`${transitionsPrefix}/default.ts`)})` : 'null'
   return `export const entries = [\n${lines.join('\n')}\n]\nexport const fallback = ${fallback}\n`
 }
 
@@ -908,11 +957,13 @@ function encodeRouteId(id) {
 
 /**
  * Action exports from a server.ts source. By convention actions are declared
- * as `export const <name> = action(...)` — same regex here and in the
- * manifest, so URLs always agree.
+ * as `export const <name> = action(...)` (optionally with a TS type annotation)
+ * — same matcher here and in the manifest, so URLs always agree.
  */
 function scanActionExports(code) {
-  return [...code.matchAll(/^export\s+const\s+([A-Za-z_$][\w$]*)\s*=/gm)].map((m) => m[1])
+  return [...code.matchAll(/^export\s+const\s+([A-Za-z_$][\w$]*)(?:\s*:[^=\n]+)?\s*=/gm)].map(
+    (m) => m[1],
+  )
 }
 
 /**
@@ -925,8 +976,9 @@ function nonActionExports(code) {
     .map((m) => m[0].trim())
     .filter(
       (line) =>
-        !/^export\s+const\s+[A-Za-z_$][\w$]*\s*=\s*action\s*(?:<[^>]*>)?\s*\(/.test(line) &&
-        !/^export\s+(?:type|interface|declare)\b/.test(line),
+        !/^export\s+const\s+[A-Za-z_$][\w$]*(?:\s*:[^=]+)?\s*=\s*action\s*(?:<[^>]*>)?\s*\(/.test(
+          line,
+        ) && !/^export\s+(?:type|interface|declare)\b/.test(line),
     )
     .map((line) => (line.length > 60 ? `${line.slice(0, 57)}...` : line))
 }
@@ -937,7 +989,7 @@ function actionUrl(route, name) {
 }
 
 /** Scan pagesDir for server.ts files and emit the (server-only) actions manifest. */
-function generateActions(pagesDir) {
+function generateActions(pagesDir, pagesPrefix = '/pages') {
   const lines = []
   const walk = (dir, prefix) => {
     if (!fs.existsSync(dir)) return
@@ -949,7 +1001,7 @@ function generateActions(pagesDir) {
       if (fs.existsSync(serverFile)) {
         for (const name of scanActionExports(fs.readFileSync(serverFile, 'utf8'))) {
           lines.push(
-            `  { id: ${JSON.stringify(`${encodeRouteId(id)}__${name}`)}, exportName: ${JSON.stringify(name)}, load: () => import(${JSON.stringify(`/pages/${id}/server.ts`)}) },`,
+            `  { id: ${JSON.stringify(`${encodeRouteId(id)}__${name}`)}, exportName: ${JSON.stringify(name)}, load: () => import(${JSON.stringify(`${pagesPrefix}/${id}/server.ts`)}) },`,
           )
         }
       }
@@ -958,6 +1010,14 @@ function generateActions(pagesDir) {
   }
   walk(pagesDir, '')
   return `export const entries = [\n${lines.join('\n')}\n]\n`
+}
+
+function escapeAttr(value) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
 }
 
 /**
@@ -985,7 +1045,7 @@ async function collectDevCss(server, entryFiles) {
       const direct = url.includes('?') ? `${url}&direct` : `${url}?direct`
       const result = await server.transformRequest(direct)
       if (result?.code)
-        out += `<style data-modulato-dev-css=${JSON.stringify(url)}>\n${result.code.replace(/<\/(style)/gi, '<\\/$1')}\n</style>\n`
+        out += `<style data-modulato-dev-css="${escapeAttr(url)}">\n${result.code.replace(/<\/(style)/gi, '<\\/$1')}\n</style>\n`
     } catch {
       /* stylesheet failed to compile — the CSS error overlay will surface it */
     }
@@ -1053,7 +1113,7 @@ function generateJsxDevRuntime(root) {
  * intro.ts (next to app.tsx) becomes the shell intro — first-load
  * choreography for the persistent shell, run alongside the page intro.
  */
-function generateIntros(pagesDir, root) {
+function generateIntros(pagesDir, root, pagesPrefix = '/pages') {
   const entries = []
   const walk = (dir, prefix) => {
     if (!fs.existsSync(dir)) return
@@ -1068,7 +1128,7 @@ function generateIntros(pagesDir, root) {
   walk(pagesDir, '')
   const lines = entries.map(
     (id) =>
-      `  { id: ${JSON.stringify(id)}, load: () => import(${JSON.stringify(`/pages/${id}/intro.ts`)}) },`,
+      `  { id: ${JSON.stringify(id)}, load: () => import(${JSON.stringify(`${pagesPrefix}/${id}/intro.ts`)}) },`,
   )
   const shell = fs.existsSync(path.resolve(root, 'intro.ts'))
     ? `() => import('/intro.ts')`
@@ -1112,11 +1172,18 @@ export default async function (req, res) {
     if (req.method === 'POST' && (req.url ?? '').startsWith('/__modulato/action/')) {
       return await handleActionNode(req, res)
     }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.statusCode = 405
+      res.setHeader('allow', 'GET, HEAD')
+      res.setHeader('content-type', 'text/plain; charset=utf-8')
+      res.end('Method Not Allowed')
+      return
+    }
     const { html, status, headers } = await handle(req.url ?? '/', nodeRequest(req))
     applyHeaders(res, headers)
     res.statusCode = status
     res.setHeader('content-type', 'text/html; charset=utf-8')
-    res.end(html)
+    res.end(req.method === 'HEAD' ? undefined : html)
   } catch (error) {
     console.error('[modulato] SSR failed', error)
     res.statusCode = 500
@@ -1289,12 +1356,12 @@ async function extractConfigStringMap(root, ctx, key) {
 }
 
 /** Scan behaviorsDir for enhancer files and emit the behaviors manifest. */
-function generateBehaviors(behaviorsDir) {
+function generateBehaviors(behaviorsDir, behaviorsPrefix = '/behaviors') {
   const lines = []
   if (fs.existsSync(behaviorsDir)) {
     for (const file of fs.readdirSync(behaviorsDir)) {
       if (!file.endsWith('.ts')) continue
-      lines.push(`  { load: () => import(${JSON.stringify(`/behaviors/${file}`)}) },`)
+      lines.push(`  { load: () => import(${JSON.stringify(`${behaviorsPrefix}/${file}`)}) },`)
     }
   }
   return `export const entries = [\n${lines.join('\n')}\n]\n`

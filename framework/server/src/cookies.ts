@@ -43,9 +43,10 @@ export function parseCookieHeader(header: string | undefined | null): Record<str
 // does not error at the browser, it is silently dropped — so reject it here,
 // where there is somebody to tell.
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
-// Cookie attributes (Path, Domain) cannot contain control characters or `;`
-// without splitting into extra attributes or corrupting the header.
-const UNSAFE_ATTR = /[\x00-\x1f\x7f;]/
+// Cookie attributes (Path, Domain) cannot contain control characters,
+// non-ASCII bytes, or `;` without splitting attributes or failing Node's
+// header validation.
+const UNSAFE_ATTR = /[^\x20-\x7e]|;/
 const SAME_SITE_VALUES = new Set(['strict', 'lax', 'none'])
 
 /** `name=value; Path=/; HttpOnly` — one `Set-Cookie` header value. */

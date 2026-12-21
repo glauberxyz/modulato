@@ -4,19 +4,37 @@ import { renameColor, writeTokens } from './tokens.mjs'
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = ''
+    const chunks = []
+    let bytes = 0
+    let done = false
+    const fail = (err) => {
+      if (done) return
+      done = true
+      reject(err)
+    }
     req.on('data', (chunk) => {
-      data += chunk
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+      bytes += buf.length
       // Stop reading, not just reject: otherwise the rest of an oversized body
-      // keeps streaming into `data` after the promise has already failed.
-      if (data.length > 1_000_000) {
-        reject(new Error('payload too large'))
+      // keeps streaming into memory after the promise has already failed.
+      if (bytes > 1_000_000) {
         req.pause()
         req.removeAllListeners('data')
+        fail(new Error('payload too large'))
+        return
       }
+      chunks.push(buf)
     })
-    req.on('end', () => resolve(data))
-    req.on('error', reject)
+    req.on('end', () => {
+      if (done) return
+      done = true
+      resolve(Buffer.concat(chunks).toString('utf8'))
+    })
+    req.on('aborted', () => fail(new Error('request aborted')))
+    req.on('close', () => {
+      if (!done && !req.complete) fail(new Error('request closed prematurely'))
+    })
+    req.on('error', fail)
   })
 }
 
@@ -27,6 +45,42 @@ function send(res, status, body) {
 }
 
 /**
+ * Defense-in-depth CSRF guard for standalone middleware consumers: refuse
+ * cross-site / same-site browser requests, and fall back to comparing `Origin`
+ * against `Host` when `Sec-Fetch-Site` is absent.
+ */
+function refuseCrossSite(req, res) {
+  const site = req.headers['sec-fetch-site']
+  if (site !== undefined) {
+    if (site === 'same-origin' || site === 'none') return false
+    send(res, 403, { ok: false, error: 'cross-origin request refused' })
+    return true
+  }
+  const origin = req.headers.origin
+  if (origin !== undefined) {
+    try {
+      const originHost = new URL(origin).host
+      const expectedHost = req.headers['x-forwarded-host']?.split(',')[0].trim() || req.headers.host
+      if (!expectedHost || originHost !== expectedHost) {
+        send(res, 403, { ok: false, error: 'cross-origin request refused' })
+        return true
+      }
+    } catch {
+      send(res, 403, { ok: false, error: 'cross-origin request refused' })
+      return true
+    }
+  }
+  return false
+}
+
+function requireJsonContentType(req, res) {
+  const ct = (req.headers['content-type'] ?? '').toLowerCase()
+  if (ct.startsWith('application/json')) return true
+  send(res, 415, { ok: false, error: 'content-type must be application/json' })
+  return false
+}
+
+/**
  * POST { file: "/pages/home/motion.ts", changes: [{ path: ["intro","headline","duration"], value: 1.4 }] }
  *
  * Applies each change into the motion.ts source with an AST-preserving edit
@@ -34,11 +88,13 @@ function send(res, status, body) {
  * touch survive the write.
  */
 export function tokensMiddleware(root) {
+  const normRoot = path.resolve(root)
   return async (req, res, next) => {
     if (req.method !== 'POST') return next()
+    if (refuseCrossSite(req, res) || !requireJsonContentType(req, res)) return
     try {
       const { file, changes } = JSON.parse(await readBody(req))
-      const applied = writeTokens(root, file, changes)
+      const applied = writeTokens(normRoot, file, changes)
       send(res, 200, { ok: true, applied })
     } catch (error) {
       send(res, 400, { ok: false, error: String(error?.message ?? error) })
@@ -55,11 +111,13 @@ export function tokensMiddleware(root) {
  * token module does not own, and the caller needs to be told how many.
  */
 export function renameColorMiddleware(root) {
+  const normRoot = path.resolve(root)
   return async (req, res, next) => {
     if (req.method !== 'POST') return next()
+    if (refuseCrossSite(req, res) || !requireJsonContentType(req, res)) return
     try {
       const { from, to } = JSON.parse(await readBody(req))
-      const result = renameColor(root, from, to)
+      const result = renameColor(normRoot, from, to)
       send(res, 200, { ok: true, ...result })
     } catch (error) {
       send(res, 400, { ok: false, error: String(error?.message ?? error) })
@@ -86,8 +144,10 @@ export function renameColorMiddleware(root) {
  * happening, which is the whole difference between a tool and a mystery.
  */
 export function openMiddleware(root) {
+  const normRoot = path.resolve(root)
   return async (req, res, next) => {
     if (req.method !== 'GET') return next()
+    if (refuseCrossSite(req, res)) return
     let at
     try {
       at = new URL(req.url, 'http://localhost').searchParams.get('at')
@@ -108,19 +168,22 @@ export function openMiddleware(root) {
       })
     const [, file, line, column] = match
 
-    const abs = path.resolve(root, file.replace(/^\/+/, ''))
+    const abs = path.resolve(normRoot, file.replace(/^\/+/, ''))
     // The value normally comes from our own attribute, but the endpoint is
     // reachable by anything that can see the dev server — and `--host` puts
     // that on the LAN. Opening an arbitrary file in the developer's editor is
     // a small blast radius and a trivial guard, so guard it.
-    if (abs !== root && !abs.startsWith(root + path.sep))
+    if (!abs.startsWith(normRoot + path.sep))
       return send(res, 403, { ok: false, error: 'path escapes the project root' })
-    if (!fs.existsSync(abs))
+    const rel = path.relative(normRoot, abs).split(path.sep)
+    if (rel.some((seg) => seg.startsWith('.')))
+      return send(res, 403, { ok: false, error: 'refusing hidden path' })
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile())
       return send(res, 404, { ok: false, error: `no such file: ${file}` })
     // Guard against symlinks inside the project that point outside it.
-    const realRoot = fs.realpathSync(root)
+    const realRoot = fs.realpathSync(normRoot)
     const realAbs = fs.realpathSync(abs)
-    if (realAbs !== realRoot && !realAbs.startsWith(realRoot + path.sep))
+    if (!realAbs.startsWith(realRoot + path.sep))
       return send(res, 403, { ok: false, error: 'path escapes the project root' })
 
     send(res, 200, { ok: true, file: `${abs}:${line}:${column ?? 1}` })

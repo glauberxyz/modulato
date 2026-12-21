@@ -26,19 +26,44 @@ const MIME = {
 }
 
 const port = Number(process.env.PORT ?? 4173)
+const realStaticDir = fs.existsSync(staticDir) ? fs.realpathSync(staticDir) : staticDir
 http
   .createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://localhost')
-    let file = ''
     try {
-      file = path.join(staticDir, decodeURIComponent(url.pathname))
-    } catch {} // a malformed % escape is the handler's 404, not a crash
-    if (file.startsWith(staticDir + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
-      res.setHeader('content-type', MIME[path.extname(file)] ?? 'application/octet-stream')
-      fs.createReadStream(file).pipe(res)
-      return
+      const raw = req.url ?? '/'
+      const safe = /^[/\\]{2,}/.test(raw) ? `/${raw.replace(/^[/\\]+/, '')}` : raw
+      const url = new URL(safe, 'http://localhost')
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        let file = ''
+        try {
+          file = path.join(staticDir, decodeURIComponent(url.pathname))
+        } catch {} // a malformed % escape is the handler's 404, not a crash
+        if (file.startsWith(staticDir + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+          const realFile = fs.realpathSync(file)
+          if (realFile.startsWith(realStaticDir + path.sep)) {
+            res.setHeader(
+              'content-type',
+              MIME[path.extname(realFile).toLowerCase()] ?? 'application/octet-stream',
+            )
+            if (req.method === 'HEAD') {
+              res.end()
+              return
+            }
+            const stream = fs.createReadStream(realFile)
+            stream.on('error', () => {
+              if (!res.headersSent) res.statusCode = 500
+              if (!res.writableEnded) res.end()
+            })
+            stream.pipe(res)
+            return
+          }
+        }
+      }
+      await handler(req, res)
+    } catch {
+      if (!res.headersSent) res.statusCode = 400
+      if (!res.writableEnded) res.end('Bad Request')
     }
-    await handler(req, res)
   })
   .listen(port, () => {
     console.log(`vercel-output preview on http://localhost:${port}`)

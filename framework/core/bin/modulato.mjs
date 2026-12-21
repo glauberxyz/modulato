@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { check } from './lib/check.mjs'
 import { scanRoutes } from './lib/scan.mjs'
 import {
@@ -98,6 +98,10 @@ function viteBin() {
 function runVite(viteArgs) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [viteBin(), ...viteArgs], { stdio: 'inherit' })
+    child.on('error', (err) => {
+      console.error(`[modulato] failed to launch vite: ${err.message}`)
+      process.exit(1)
+    })
     child.on('exit', (code) => {
       if (code !== 0) process.exit(code ?? 1)
       resolve()
@@ -114,12 +118,14 @@ function reportScaffold({ created, note }) {
 try {
   switch (command) {
     case 'dev': {
-      const devArgs = [...rest]
+      const devArgs = rest.filter((a) => a !== '--json')
+      const hasFlag = (long, short) =>
+        devArgs.some((a) => a === long || a.startsWith(`${long}=`) || (short && a === short))
       // Port managers (portless) and PaaS previews hand us the port via env.
-      if (process.env.PORT && !rest.includes('--port')) {
+      if (process.env.PORT && !hasFlag('--port', '-p')) {
         devArgs.push('--port', process.env.PORT, '--strictPort')
         // Proxies dial IPv4; vite's default 'localhost' may bind ::1 only.
-        if (!rest.includes('--host')) {
+        if (!hasFlag('--host')) {
           devArgs.push('--host', process.env.HOST ?? '127.0.0.1')
         }
       }
@@ -151,7 +157,7 @@ try {
           `⚠ content refresh failed (${refresh.error}) — building from the committed snapshot`,
         )
       // Our flags aren't vite's — strip them before the passes.
-      const viteArgs = rest.filter((a) => a !== '--refetch' && a !== '--no-content')
+      const viteArgs = rest.filter((a) => a !== '--refetch' && a !== '--no-content' && a !== '--json')
       await runVite(['build', ...viteArgs])
       await runVite(['build', '--ssr', ...viteArgs])
       break
@@ -205,19 +211,32 @@ try {
     case 'tokens': {
       let tokensLib
       try {
-        tokensLib = await import('@modulato/tweak/tokens')
+        const req = createRequire(path.join(cwd, 'package.json'))
+        tokensLib = await import(pathToFileURL(req.resolve('@modulato/tweak/tokens')).href)
       } catch {
-        const message =
-          'modulato tokens needs @modulato/tweak installed (npm i -D @modulato/tweak)'
-        if (json) out({ ok: false, error: message })
-        else console.error(`✖ ${message}`)
-        process.exit(1)
+        try {
+          tokensLib = await import('@modulato/tweak/tokens')
+        } catch {
+          const message =
+            'modulato tokens needs @modulato/tweak installed (npm i -D @modulato/tweak)'
+          if (json) out({ ok: false, error: message })
+          else console.error(`✖ ${message}`)
+          process.exit(1)
+        }
       }
       const filter = args[0]
       const files = tokensLib
         .scanMotionFiles(cwd)
         .filter((file) => !filter || file.includes(filter))
-      const data = files.map((file) => ({ file, tokens: tokensLib.readTokens(cwd, file) }))
+      let data
+      try {
+        data = files.map((file) => ({ file, tokens: tokensLib.readTokens(cwd, file) }))
+      } catch (error) {
+        const message = String(error?.message ?? error)
+        if (json) out({ ok: false, error: message })
+        else console.error(`✖ ${message}`)
+        process.exit(1)
+      }
       if (json) {
         out(data)
         break

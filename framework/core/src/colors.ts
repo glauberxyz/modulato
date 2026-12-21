@@ -42,6 +42,8 @@ export const COLOR_STYLE_ID = '__modulato-color'
 
 /** A CSS identifier fragment — variable names are built from author keys. */
 const safeKey = (key: string) => key.replace(/[^a-zA-Z0-9_-]/g, '-')
+/** Strip characters that could close a CSS declaration, rule block, or <style>. */
+const safeCssValue = (value: string) => value.replace(/[{};\r\n]|<\//g, '')
 
 /**
  * Generate the palette's `:root` block.
@@ -54,7 +56,7 @@ export function colorCss(spec: ColorSpec | null | undefined): string {
   if (!spec) return ''
   const lines = Object.entries(spec)
     .filter(([, value]) => typeof value === 'string')
-    .map(([name, value]) => `  --${safeKey(name)}: ${value};`)
+    .map(([name, value]) => `  --${safeKey(name)}: ${safeCssValue(value)};`)
   return lines.length ? `:root {\n${lines.join('\n')}\n}` : ''
 }
 

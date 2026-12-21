@@ -52,8 +52,9 @@ for (const field of ['dependencies', 'devDependencies']) {
 // shape npm itself writes, so the diff is only ever the versions.
 const next = `${JSON.stringify(template, null, 2)}\n`
 
+const normalizedSource = source.replace(/\r\n/g, '\n')
 if (check) {
-  if (next === source) {
+  if (next === normalizedSource) {
     console.log('template deps in sync')
     process.exit(0)
   }

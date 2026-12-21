@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Action } from 'modulato'
 import { createCookies, type CookieJar } from './cookies'
-import { nodeRequest } from './node'
+import { nodeRequest, requestUrl } from './node'
 
 export interface ActionEntry {
   id: string
@@ -24,19 +24,33 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer<ArrayB
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let total = 0
+    let done = false
+    const fail = (err: Error) => {
+      if (done) return
+      done = true
+      reject(err)
+    }
     req.on('data', (chunk: Buffer | string) => {
       const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
       total += buf.length
       if (total > maxBytes) {
         req.pause()
         req.removeAllListeners('data')
-        reject(new PayloadTooLargeError('action payload too large'))
+        fail(new PayloadTooLargeError('action payload too large'))
         return
       }
       chunks.push(buf)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks)))
-    req.on('error', reject)
+    req.on('end', () => {
+      if (done) return
+      done = true
+      resolve(Buffer.concat(chunks))
+    })
+    req.on('aborted', () => fail(new Error('request aborted')))
+    req.on('close', () => {
+      if (!done && !req.complete) fail(new Error('request closed prematurely'))
+    })
+    req.on('error', fail)
   })
 }
 
@@ -52,7 +66,13 @@ function sameOriginReferer(referer: string | undefined, requestUrl: string): str
     const origin = new URL(requestUrl).origin
     const parsed = new URL(referer, origin)
     if (parsed.origin !== origin) return '/'
-    return parsed.pathname + parsed.search + parsed.hash
+    // A pathname beginning with `//` (e.g. `https://site//evil.example/x` or
+    // `https://site/\evil.example/x`) would become a protocol-relative redirect
+    // once emitted in a `Location` header.
+    const pathname = parsed.pathname.startsWith('//')
+      ? `/${parsed.pathname.replace(/^\/+/, '')}`
+      : parsed.pathname
+    return pathname + parsed.search + parsed.hash
   } catch {
     return '/'
   }
@@ -60,14 +80,26 @@ function sameOriginReferer(referer: string | undefined, requestUrl: string): str
 
 /**
  * Validate an explicit `data.redirect` from an action handler: allow relative
- * paths and http(s) URLs, reject control characters and non-http(s) schemes.
+ * paths and http(s) URLs, reject control characters, backslash-prefixed
+ * protocol-relative paths (`/\evil.example`), and non-http(s) schemes.
+ * Returns an ASCII-safe URL string suitable for Node's `Location` header.
  */
 function safeRedirectLocation(target: string | undefined, fallback: string): string {
   if (typeof target !== 'string' || !target || CONTROL_CHARS.test(target)) return fallback
-  if (target.startsWith('/') && !target.startsWith('//')) return target
+  if (target.startsWith('/')) {
+    if (target.startsWith('//') || target.startsWith('/\\')) return fallback
+    try {
+      const parsed = new URL(target, 'http://modulato.internal')
+      if (parsed.origin !== 'http://modulato.internal' || parsed.pathname.startsWith('//'))
+        return fallback
+      return parsed.pathname + parsed.search + parsed.hash
+    } catch {
+      return fallback
+    }
+  }
   try {
     const parsed = new URL(target)
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return target
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href
   } catch {}
   return fallback
 }
@@ -112,13 +144,30 @@ export async function nodeAction({
   res: ServerResponse
 }): Promise<void> {
   const wantsJson = (req.headers.accept ?? '').includes('application/json')
-  // CSRF: an action runs with the visitor's cookies, so another site must not
-  // be able to auto-submit a form at it. `Sec-Fetch-Site` is set by the
-  // browser and can't be forged by page script; non-browser callers send none.
-  if (req.headers['sec-fetch-site'] === 'cross-site')
-    return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
+  // CSRF: an action runs with the visitor's cookies, so another origin (other
+  // site, sibling subdomain, or different port) must not be able to auto-submit
+  // a form at it. `Sec-Fetch-Site` is set by modern browsers and can't be
+  // forged by page script; when absent, fall back to checking `Origin` if sent.
+  const fetchSite = req.headers['sec-fetch-site']
+  if (fetchSite !== undefined) {
+    if (fetchSite !== 'same-origin' && fetchSite !== 'none')
+      return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
+  } else if (req.headers.origin !== undefined) {
+    try {
+      const originHeader = new URL(req.headers.origin)
+      const expected = new URL(requestUrl(req))
+      if (originHeader.host !== expected.host)
+        return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
+    } catch {
+      return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
+    }
+  }
   const rawUrl = req.url ?? '/'
-  const safeUrl = rawUrl.startsWith('//') ? `/${rawUrl.replace(/^\/+/, '')}` : rawUrl
+  const safeUrl = /^[/\\]{2,}/.test(rawUrl)
+    ? `/${rawUrl.replace(/^[/\\]+/, '')}`
+    : rawUrl.startsWith('/')
+      ? rawUrl
+      : `/${rawUrl}`
   const pathname = new URL(safeUrl, 'http://modulato.internal').pathname
   let id: string
   try {

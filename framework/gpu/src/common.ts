@@ -76,6 +76,7 @@ export interface Surface {
 
 /** What each backend builds; `createGpu` wraps it into the public `Gpu`. */
 export interface BackendImpl {
+  readonly lost: Promise<void>
   pass(options: PassOptions): Promise<Pass>
   texture(source: TextureSource, options?: TextureOptions): Texture
   target(options?: TargetOptions): Target

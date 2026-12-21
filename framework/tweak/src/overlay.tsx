@@ -380,7 +380,7 @@ function NumberControl({
         onChange={(e) => {
           setDraft(e.target.value)
           const parsed = Number(e.target.value)
-          if (!Number.isNaN(parsed) && e.target.value.trim() !== '') onChange(parsed)
+          if (Number.isFinite(parsed) && e.target.value.trim() !== '') onChange(parsed)
         }}
       />
     </>
@@ -1101,19 +1101,26 @@ function Overlay() {
     const run = async () => {
       let prev: number | null = null
       let n = 0
-      while (alive && loopRef.current) {
-        n += 1
-        setCycle({ ms: prev, n })
-        const t0 = performance.now()
-        if (loopTarget === 'shell') await handle.replayShellIntro()
-        else if (loopTarget === 'motions') {
-          // replayMotions() just re-creates the contexts and returns; the
-          // animations it starts own their own timing, so pace the cycle.
-          handle.replayMotions()
-          await new Promise((r) => setTimeout(r, 1000))
-        } else await handle.replayIntro()
-        await new Promise((r) => setTimeout(r, 500))
-        prev = performance.now() - t0
+      try {
+        while (alive && loopRef.current) {
+          n += 1
+          setCycle({ ms: prev, n })
+          const t0 = performance.now()
+          if (loopTarget === 'shell') await handle.replayShellIntro()
+          else if (loopTarget === 'motions') {
+            // replayMotions() just re-creates the contexts and returns; the
+            // animations it starts own their own timing, so pace the cycle.
+            handle.replayMotions()
+            await new Promise((r) => setTimeout(r, 1000))
+          } else await handle.replayIntro()
+          await new Promise((r) => setTimeout(r, 500))
+          prev = performance.now() - t0
+        }
+      } catch (error) {
+        if (alive) {
+          setLoop(false)
+          setStatus(`loop stopped: ${error instanceof Error ? error.message : String(error)}`)
+        }
       }
     }
     void run()
