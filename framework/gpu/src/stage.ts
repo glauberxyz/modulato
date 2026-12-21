@@ -254,7 +254,12 @@ function warnUncopied(element: HTMLElement, n: HTMLElement, style: CSSStyleDecla
 function crossOriginHint(source: TextureSource): string {
   if (!(source instanceof HTMLImageElement || source instanceof HTMLVideoElement)) return ''
   const url = source.currentSrc || source.src
-  if (!url || new URL(url, location.href).origin === location.origin) return ''
+  if (!url) return ''
+  try {
+    if (new URL(url, location.href).origin === location.origin) return ''
+  } catch {
+    return ''
+  }
   return source.crossOrigin === null
     ? ' It is from another origin: give the element crossOrigin="anonymous" (its server must send CORS headers).'
     : ' It is from another origin whose server sent no CORS headers for it.'
@@ -500,7 +505,9 @@ async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Pro
         if (a.texture) a.texture.update(source)
         else a.texture = gpu!.texture(source, { mipmaps: opts.mipmaps ?? true })
         a.pass!.texture('image', a.texture)
+        a.failed = false
         a.textureReady = true
+        wake()
       } catch (e) {
         // A cross-origin image without CORS headers cannot be read by the
         // GPU. The element goes back on screen as itself.
@@ -551,11 +558,22 @@ async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Pro
   }
 
   function render() {
-    // Nothing left to draw: clear once and stop asking for frames. The next
-    // plane to attach (or a flight) starts them again.
-    if (!attached.size && !flights.size) {
+    // Nothing left to draw (or every attached plane failed): clear once and
+    // stop asking for frames. The next plane to attach, re-upload, or fly
+    // starts them again.
+    let hasActive = flights.size > 0
+    if (!hasActive) {
+      for (const a of attached.values()) {
+        if (!a.failed) {
+          hasActive = true
+          break
+        }
+      }
+    }
+    if (!hasActive) {
       if (lastSignature) gpu!.clear()
       lastSignature = ''
+      last = 0
       stopFrames?.()
       stopFrames = null
       return
@@ -565,6 +583,9 @@ async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Pro
     last = now
     clock += delta
 
+    // Resize the backing store BEFORE computing `scale` and `signature`, so
+    // the first frame after a viewport resize uses the new dimensions.
+    gpu!.resize()
     const viewport: Rect = { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }
     const scale = gpu!.width / (canvas.clientWidth || 1)
 

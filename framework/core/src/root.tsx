@@ -95,7 +95,13 @@ export function ModulatoRoot({
       path: string,
       opts: { pop?: boolean; scrollY?: number; restoreScroll?: boolean } = {},
     ) => {
-      const url = new URL(path, window.location.origin)
+      let url: URL
+      try {
+        url = new URL(path, window.location.origin)
+      } catch {
+        console.error(`[modulato] navigate() refused malformed URL "${path}"`)
+        return
+      }
       // Another origin is a plain page load — never a route of this site with
       // the origin dropped. Anything but http(s) (`javascript:`, `data:`) is
       // refused: `navigate(query.next)` must not become a script sink.
@@ -165,7 +171,9 @@ export function ModulatoRoot({
           { ...window.history.state, __modulatoScroll: window.scrollY },
           '',
         )
+        const prevSearch = window.location.search
         window.history.pushState({}, '', url.pathname + url.search + url.hash)
+        if (url.search !== prevSearch) notifySearchChange()
       }
       pendingHash.current = opts.pop ? '' : url.hash
       // Where the incoming page lands: explicit target (popstate) →
@@ -298,14 +306,19 @@ export function ModulatoRoot({
       const anchor = (event.target as Element).closest?.('a')
       if (
         !anchor ||
-        anchor.target ||
+        anchor.getAttribute('target') ||
         anchor.hasAttribute('download') ||
         anchor.hasAttribute('data-native')
       )
         return
       const href = anchor.getAttribute('href')
       if (!href || href.startsWith('#')) return
-      const url = new URL(anchor.href, window.location.href)
+      let url: URL
+      try {
+        url = new URL(href, window.location.href)
+      } catch {
+        return
+      }
       if (url.origin !== window.location.origin) return
       // Only the fragment differs (`/about#team` while on /about?x): the
       // browser's own anchor jump is the right behaviour — it also sets

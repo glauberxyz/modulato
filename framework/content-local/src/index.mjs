@@ -17,7 +17,7 @@ export function localJson({ dir = 'content' } = {}) {
       const base = path.resolve(root, dir)
       if (!fs.existsSync(base))
         throw new Error(`content directory not found: ${dir}/ (looked in ${base})`)
-      const snapshot = {}
+      const snapshot = Object.create(null)
       for (const file of fs.readdirSync(base).sort()) {
         if (!file.endsWith('.json')) continue
         const key = file.slice(0, -5)

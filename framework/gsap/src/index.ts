@@ -158,11 +158,20 @@ if (typeof window !== 'undefined') {
  * layout, and scrubs excepted, since they were just seated deliberately at
  * PREPARE and winding them back would undo that.
  */
-function holdUntilActive(el: HTMLElement): void {
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect
+
+function contextTriggers(ctx: gsap.Context, ST: ScrollTriggerApi) {
+  const data = (ctx as unknown as { data?: unknown[] }).data
+  if (!Array.isArray(data) || !data.length) return []
+  const owned = new Set<unknown>(data)
+  return ST.getAll().filter((t) => owned.has(t))
+}
+
+function holdUntilActive(ctx: gsap.Context): void {
   const ST = scrollTrigger()
   if (!ST) return
-  for (const t of ST.getAll()) {
-    if (!t.trigger || !el.contains(t.trigger)) continue
+  for (const t of contextTriggers(ctx, ST)) {
     if (!t.vars?.scrub && t.animation) {
       t.animation.progress(0)
       t.animation.pause()
@@ -230,34 +239,45 @@ export function useMotion(
     el: HTMLElement
     ctx: gsap.Context
     userCleanup: void | (() => void)
+    adopted: boolean
   } | null>(null)
-  const build = (el: HTMLElement) => {
+  const build = (el: HTMLElement, adopted: boolean) => {
     let userCleanup: void | (() => void) = undefined
     const ctx = gsap.context(() => {
       userCleanup = createRef.current({ element: el, q: gsap.utils.selector(el), gsap })
     }, el)
-    built.current = { el, ctx, userCleanup }
-    if (phaseRef.current !== 'active') holdUntilActive(el)
+    built.current = { el, ctx, userCleanup, adopted }
+    if (phaseRef.current !== 'active') holdUntilActive(ctx)
   }
   const teardown = () => {
     const b = built.current
     if (!b) return
-    if (typeof b.userCleanup === 'function') b.userCleanup()
-    b.ctx.revert()
     built.current = null
+    try {
+      if (typeof b.userCleanup === 'function') b.userCleanup()
+    } finally {
+      b.ctx.revert()
+    }
   }
 
   // Pending from mount until the passive create first runs. A LAYOUT effect,
   // because it must precede the router's own layout effect in the mounting
   // commit — child layout effects run before the parent's, which is the same
-  // ordering PageScope's Lenis handoff already relies on.
-  useLayoutEffect(() => {
+  // ordering PageScope's Lenis handoff already relies on. Only entering pages
+  // register: an outgoing page mounting a child mid-transition must not build
+  // against the incoming page's element.
+  useIsomorphicLayoutEffect(() => {
+    if (phaseRef.current !== 'entering') return undefined
     const entry = (pageEl: HTMLElement) => {
-      if (!built.current) build(pageEl)
+      pendingBuilds.delete(entry)
+      if (!built.current) build(pageEl, false)
     }
     pendingBuilds.add(entry)
     return () => {
       pendingBuilds.delete(entry)
+      // If PREPARE built the context early and we unmounted before the passive
+      // effect ran to adopt it, tear it down here so nothing leaks.
+      if (built.current && !built.current.adopted) teardown()
     }
   }, [])
 
@@ -265,9 +285,11 @@ export function useMotion(
     if (!element) return undefined
     // Already built at PREPARE — adopt it: this effect's cleanup owns the
     // teardown from here (dep changes, replay, unmount).
-    if (built.current?.el !== element) {
+    if (built.current?.el === element) {
+      built.current.adopted = true
+    } else {
       teardown()
-      build(element)
+      build(element, true)
     }
     return teardown
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -303,8 +325,10 @@ export function useMotion(
     if (!element) return undefined
     const ST = scrollTrigger()
     if (!ST) return undefined
-    const mine = () =>
-      ST.getAll().filter((s) => !s.pin && s.trigger && element.contains(s.trigger))
+    const mine = () => {
+      const ctx = built.current?.ctx
+      return ctx ? contextTriggers(ctx, ST).filter((s) => !s.pin) : []
+    }
     if (phase === 'active') {
       ST.refresh()
       return undefined

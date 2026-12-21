@@ -63,18 +63,21 @@ export function prepareOutgoing(fromEl: HTMLElement, scrollY: number): void {
   // Already lifted (a transition interrupted mid-flight re-prepares the same
   // page): keep the offset it has, or it snaps to its own top.
   const lifted = fromEl.style.position === 'absolute' ? parseFloat(fromEl.style.top) || 0 : 0
+  const before = window.scrollY
+  window.scrollTo(0, scrollY)
+  // Measure window.scrollY AFTER scrollTo: if the incoming page is shorter
+  // than `scrollY`, the browser clamps the scroll, and using the unclamped
+  // target would jump the outgoing overlay downward.
   Object.assign(fromEl.style, {
     position: 'absolute',
     // Compensate for BOTH scrolls: where the outgoing page was, and where the
-    // viewport is about to land (non-zero when scroll memory / popstate
-    // restores a position). Net viewport position must stay unchanged.
-    top: `${lifted + scrollY - window.scrollY}px`,
+    // viewport actually landed. Net viewport position must stay unchanged.
+    top: `${lifted + window.scrollY - before}px`,
     left: '0',
     width: '100%',
     zIndex: '1',
     pointerEvents: 'none',
   })
-  window.scrollTo(0, scrollY)
 }
 
 /** Built-in default: crossfade. Pages are already prepared by the framework. */

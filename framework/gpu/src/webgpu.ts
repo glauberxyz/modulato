@@ -205,6 +205,8 @@ export async function createWebGPU(
   const textures = new Set<GPUTex>()
   const targets = new Set<GPUTarget>()
   const passes = new Set<{ info(): PassInfo; dispose(): void }>()
+  let surfaceDisposed = false
+  const lost = device.lost.then(() => undefined)
 
   const samplerCache = new Map<string, GPUHandle>()
   function samplerFor(options: TextureOptions, mipmaps: boolean): GPUHandle {
@@ -326,7 +328,12 @@ export async function createWebGPU(
         textures.delete(tex)
       },
     }
-    tex.update(source)
+    try {
+      tex.update(source)
+    } catch (error) {
+      tex.dispose()
+      throw error
+    }
     textures.add(tex)
     return tex
   }
@@ -490,7 +497,10 @@ export async function createWebGPU(
     })
 
     const first = await compile(fragment, !!into, blend)
-    if (typeof first === 'string') {
+    if (surfaceDisposed) {
+      if (typeof first !== 'string') release(first)
+      areaBuffer.destroy?.()
+    } else if (typeof first === 'string') {
       error = first
       console.error(`[modulato/gpu] ${first}`)
     } else compiled = first
@@ -596,7 +606,7 @@ export async function createWebGPU(
           colorAttachments: [
             {
               view: into ? into.view() : context!.getCurrentTexture().createView(),
-              loadOp: !drawOptions.rect && !blend ? 'clear' : 'load',
+              loadOp: !drawOptions.rect && !drawOptions.clip && !blend ? 'clear' : 'load',
               storeOp: 'store',
               clearValue: [0, 0, 0, 0],
             },
@@ -605,7 +615,12 @@ export async function createWebGPU(
         rp.setPipeline(c.pipeline)
         rp.setBindGroup(0, device!.createBindGroup({ layout: c.layout, entries }))
         rp.setBindGroup(1, areaGroup)
-        if (scissor) rp.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height)
+        if (scissor) {
+          // Offscreen targets are drawn inverted (`vs_target`) so row 0 is the
+          // bottom; mirror the scissor Y to match WebGL2's bottom-origin clip.
+          const sy = into ? height - scissor.y - scissor.height : scissor.y
+          rp.setScissorRect(scissor.x, sy, scissor.width, scissor.height)
+        }
         if (drawOptions.rect) rp.draw(6, 1, 3)
         else rp.draw(3)
         rp.end()
@@ -634,11 +649,12 @@ export async function createWebGPU(
         passes.delete(self)
       },
     }
-    passes.add(self)
+    if (!surfaceDisposed) passes.add(self)
     return self
   }
 
   return {
+    lost,
     pass,
     texture,
     target,
@@ -665,6 +681,7 @@ export async function createWebGPU(
       return [...passes].map((p) => p.info())
     },
     dispose() {
+      surfaceDisposed = true
       for (const p of [...passes]) p.dispose()
       for (const t of [...textures]) t.dispose()
       for (const t of [...targets]) t.dispose()

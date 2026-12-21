@@ -12,9 +12,14 @@
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import zlib from 'node:zlib'
 
 const FONT_EXTENSIONS = new Set(['.ttf', '.otf', '.woff'])
+const MAX_SDF_SIZE = 4096
+const MAX_SDF_SPREAD = 256
+const MAX_FONT_TEXT = 2000
+const MAX_POINTS = 200_000
 
 /** `{ kind, params }` for an id this module handles, else null. */
 export function assetQuery(id) {
@@ -25,7 +30,7 @@ export function assetQuery(id) {
   const ext = path.extname(file).toLowerCase()
   if (params.has('sdf') && ext === '.svg') return { kind: 'sdf', file, params }
   if (params.has('points') && (ext === '.svg' || FONT_EXTENSIONS.has(ext))) return { kind: 'points', file, params }
-  if ((params.has('sdf') || params.has('points')) && ext !== '.svg' && !FONT_EXTENSIONS.has(ext))
+  if (params.has('sdf') || params.has('points'))
     throw new Error(
       `[modulato] ${path.basename(file)}?${params.has('sdf') ? 'sdf' : 'points'}: ` +
         `\`?sdf\` takes an .svg, \`?points\` an .svg or a font (.ttf, .otf, .woff).`,
@@ -33,11 +38,14 @@ export function assetQuery(id) {
   return null
 }
 
-const num = (params, key, fallback) => {
+const num = (params, key, fallback, { min = 0, max = Infinity } = {}) => {
   const v = params.get(key)
   if (v === null || v === '') return fallback
   const n = Number(v)
-  if (!Number.isFinite(n) || n <= 0) throw new Error(`[modulato] \`${key}=${v}\` must be a positive number.`)
+  if (!Number.isFinite(n) || n <= min || n > max)
+    throw new Error(
+      `[modulato] \`${key}=${v}\` must be a number in (${min}, ${Number.isFinite(max) ? max : '∞'}].`,
+    )
   return n
 }
 
@@ -83,6 +91,7 @@ function parseTransform(value) {
  * Curves are flattened to segments no longer than `step` (source units).
  */
 function flattenPath(d, step) {
+  const safeStep = Number.isFinite(step) && step > 0 ? step : 1
   const contours = []
   let current = null
   let x = 0
@@ -106,18 +115,18 @@ function flattenPath(d, step) {
     i++
     return Number(t) !== 0
   }
-  const isNumber = () => i < tokens.length && !/[a-zA-Z]/.test(tokens[i])
+  const isNumber = () => i < tokens.length && !/^[a-zA-Z]$/.test(tokens[i])
   const lineTo = (nx, ny) => {
     current.points.push(nx, ny)
     x = nx
     y = ny
   }
   const curve = (pts, at) => {
-    // Enough pieces that none is longer than `step`, judged by the control
+    // Enough pieces that none is longer than `safeStep`, judged by the control
     // polygon (an upper bound on the curve's length).
     let length = 0
     for (let k = 2; k < pts.length; k += 2) length += Math.hypot(pts[k] - pts[k - 2], pts[k + 1] - pts[k - 1])
-    const pieces = Math.min(256, Math.max(2, Math.ceil(length / step)))
+    const pieces = Math.min(256, Math.max(2, Math.ceil(length / safeStep)))
     for (let s = 1; s <= pieces; s++) {
       const [px, py] = at(s / pieces)
       current.points.push(px, py)
@@ -589,6 +598,8 @@ function sample(contours, pitch) {
       const len = Math.hypot(dx, dy)
       let t = carry
       while (t <= len && placed < wanted) {
+        if (out.length / 2 >= MAX_POINTS)
+          throw new Error(`[modulato] \`?points\` exceeded ${MAX_POINTS} points — increase \`pitch\`.`)
         out.push(ax + (dx * t) / (len || 1), ay + (dy * t) / (len || 1))
         placed++
         t += step
@@ -602,10 +613,12 @@ function sample(contours, pitch) {
 async function fontContours(file, params, root) {
   const text = params.get('text')
   if (!text) throw new Error(`[modulato] ${path.basename(file)}?points needs the text to lay out: \`?text=Hello&points\`.`)
+  if (text.length > MAX_FONT_TEXT)
+    throw new Error(`[modulato] ${path.basename(file)}?points text exceeds ${MAX_FONT_TEXT} characters.`)
   let opentype
   try {
     const require = createRequire(path.join(root, 'package.json'))
-    opentype = await import(require.resolve('opentype.js'))
+    opentype = await import(pathToFileURL(require.resolve('opentype.js')).href)
   } catch {
     throw new Error(
       `[modulato] ${path.basename(file)}?points reads fonts with opentype.js, which this project does not have. ` +
@@ -615,9 +628,9 @@ async function fontContours(file, params, root) {
   const parse = opentype.parse ?? opentype.default?.parse
   const buffer = fs.readFileSync(file)
   const font = parse(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength))
-  const fontSize = num(params, 'size', 100)
+  const fontSize = num(params, 'size', 100, { max: MAX_SDF_SIZE })
   const pathData = font.getPath(text, 0, 0, fontSize, { kerning: true }).toPathData(3)
-  const contours = flattenPath(pathData, num(params, 'pitch', 4) / 4)
+  const contours = flattenPath(pathData, num(params, 'pitch', 4, { min: 0.05 }) / 4)
   return { contours, unitsPerPx: 1 }
 }
 
@@ -647,8 +660,11 @@ export async function assetModule(query, root) {
   const { kind, file, params } = query
   const name = path.basename(file)
   if (kind === 'sdf') {
-    const size = num(params, 'size', 128)
-    const spread = Math.max(1, Math.round(num(params, 'spread', Math.max(2, Math.round(size / 16)))))
+    const size = num(params, 'size', 128, { max: MAX_SDF_SIZE })
+    const spread = Math.max(
+      1,
+      Math.round(num(params, 'spread', Math.max(2, Math.round(size / 16)), { max: MAX_SDF_SPREAD })),
+    )
     const { contours, viewBox, skipped } = readSvg(fs.readFileSync(file, 'utf8'), name, Math.max(viewBox0(file), 1) / size / 2)
     const field = sdf(contours, viewBox, size, spread, params.get('rule') === 'evenodd')
     const image = emit(`${name.replace(/\.svg$/i, '')}.sdf.png`, png(field.width, field.height, field.data))
@@ -666,11 +682,11 @@ export async function assetModule(query, root) {
     ].join('\n')
   }
   // points
-  const pitch = num(params, 'pitch', 4)
+  const pitch = num(params, 'pitch', 4, { min: 0.05 })
   let contours
   let bounds
   if (path.extname(file).toLowerCase() === '.svg') {
-    const size = params.has('size') ? num(params, 'size', 0) : null
+    const size = params.has('size') ? num(params, 'size', 0, { max: MAX_SDF_SIZE }) : null
     const read = readSvg(fs.readFileSync(file, 'utf8'), name, 0.25)
     const [vx, vy, vw, vh] = read.viewBox
     const scale = size ? size / Math.max(vw, vh) : 1
@@ -723,8 +739,8 @@ export async function assetModule(query, root) {
 function viewBox0(file) {
   const head = fs.readFileSync(file, 'utf8').slice(0, 4096)
   const vb = /viewBox\s*=\s*["']([^"']+)["']/.exec(head)?.[1]?.trim().split(/[\s,]+/).map(Number)
-  if (vb && vb.length === 4) return Math.max(vb[2], vb[3])
+  if (vb && vb.length === 4 && vb.every(Number.isFinite)) return Math.max(vb[2], vb[3])
   const w = parseFloat(/\bwidth\s*=\s*["']([\d.]+)/.exec(head)?.[1] ?? '0')
   const h = parseFloat(/\bheight\s*=\s*["']([\d.]+)/.exec(head)?.[1] ?? '0')
-  return Math.max(w, h)
+  return Math.max(Number.isFinite(w) ? w : 0, Number.isFinite(h) ? h : 0)
 }

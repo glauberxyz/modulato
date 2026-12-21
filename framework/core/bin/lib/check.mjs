@@ -49,7 +49,10 @@ function stripComments(source) {
       while (i < source.length && source[i] !== '\n') i += 1
     } else if (ch === '/' && next === '*') {
       i += 2
-      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i += 1
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') out += '\n'
+        i += 1
+      }
       i += 2
     } else if (ch === "'" || ch === '"' || ch === '`') {
       const quote = ch
@@ -74,21 +77,16 @@ function stripComments(source) {
   return out
 }
 
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 /** The `{...}` body following `key:`, found by brace matching (a regex can't
  * tell which `}` closes the block). Returns null when the key is absent. */
 function objectBody(source, key) {
-  const at = source.search(new RegExp(`\\b${key}\\s*:\\s*\\{`))
+  const at = source.search(new RegExp(`\\b${escapeRegExp(key)}\\s*:\\s*\\{`))
   if (at === -1) return null
-  const open = source.indexOf('{', at)
-  let depth = 0
-  for (let i = open; i < source.length; i += 1) {
-    if (source[i] === '{') depth += 1
-    else if (source[i] === '}') {
-      depth -= 1
-      if (depth === 0) return source.slice(open + 1, i)
-    }
-  }
-  return null
+  return sliceBraces(source, source.indexOf('{', at))
 }
 
 /** Split an object body on its TOP-LEVEL commas. */
@@ -193,7 +191,7 @@ function groupPathsIn(body, prefix = [], out = new Set()) {
     const m = entry.match(/^\s*(?:(['"])([^'"]+)\1|([\w$]+))\s*:\s*\{/)
     if (!m) continue
     const name = m[2] ?? m[3]
-    const nested = objectBody(entry, name)
+    const nested = sliceBraces(entry, m[0].length - 1)
     const here = [...prefix, name]
     out.add(here.join('.'))
     if (nested !== null) groupPathsIn(nested, here, out)
@@ -266,14 +264,15 @@ function checkMotionKeywords(root, warn) {
     // which looks for `name: {`.
     const kwAt = src.search(/export\s+const\s+keywords\b/)
     if (kwAt === -1 && !/export\s+const\s+options\b/.test(src)) continue
-    const kw = kwAt === -1 ? '' : sliceBraces(src, src.indexOf('{', kwAt))
+    const kwEq = kwAt === -1 ? -1 : src.indexOf('=', kwAt)
+    const kw = kwAt === -1 ? '' : kwEq === -1 ? null : sliceBraces(src, src.indexOf('{', kwEq))
     if (kw === null) continue
     const callAt = src.search(/\bmotion\s*\(/)
     if (callAt === -1) continue
     const tokenBody = sliceBraces(src, src.indexOf('{', callAt))
     if (tokenBody === null) continue
     const groups = groupPathsIn(tokenBody)
-    const rel = path.relative(root, abs)
+    const rel = path.relative(root, abs).split(path.sep).join('/')
     for (const entry of splitEntries(kw)) {
       const m = entry.match(/^\s*(?:(['"])([^'"]+)\1|([\w$]+))\s*:/)
       if (!m) continue
@@ -288,7 +287,8 @@ function checkMotionKeywords(root, warn) {
     // `options` is the same kind of link, one level down: each entry names a
     // TOKEN. Dangling, the token is quietly a text box again.
     const optAt = src.search(/export\s+const\s+options\b/)
-    const opt = optAt === -1 ? null : sliceBraces(src, src.indexOf('{', optAt))
+    const optEq = optAt === -1 ? -1 : src.indexOf('=', optAt)
+    const opt = optEq === -1 ? null : sliceBraces(src, src.indexOf('{', optEq))
     const tokens = opt === null ? null : tokenPathsIn(tokenBody, overrides)
     for (const entry of opt === null ? [] : splitEntries(opt)) {
       const m = entry.match(/^\s*(?:(['"])([^'"]+)\1|([\w$]+))\s*:/)
@@ -381,7 +381,7 @@ function checkTypography(root, error, warn) {
 
   for (const abs of sheets) {
     const rel = path.relative(root, abs).split(path.sep).join('/')
-    const text = fs.readFileSync(abs, 'utf8')
+    const text = stripComments(fs.readFileSync(abs, 'utf8'))
     for (const m of text.matchAll(/--type-([a-zA-Z0-9_-]+)/g)) {
       const name = m[1]
       // Interpolated by SCSS (`--type-#{$name}-size`) — the shared mixin, and
@@ -506,19 +506,30 @@ function checkLoaderRequest(root, error) {
     if (guarded) continue
 
     error(
-      path.relative(root, abs),
+      path.relative(root, abs).split(path.sep).join('/'),
       'reads `request` without handling its absence — `load()` and `meta()` also run in the BROWSER on every client navigation, where there is no request, so this throws on the first link click and not before. Guard it (`if (!request) …` for the client path) or reach it with `request?.`. It can never hold a secret either: whatever you derive from it becomes props, and props ship to the client.',
     )
   }
 }
 
-/** The object literal starting at `open`, body only. */
+/** The object literal starting at `open`, body only (skipping string literals). */
 function sliceBraces(source, open) {
   if (open === -1) return null
   let depth = 0
+  let quote = null
   for (let i = open; i < source.length; i += 1) {
-    if (source[i] === '{') depth += 1
-    else if (source[i] === '}') {
+    const ch = source[i]
+    if (quote) {
+      if (ch === '\\') i += 1
+      else if (ch === quote) quote = null
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      continue
+    }
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
       depth -= 1
       if (depth === 0) return source.slice(open + 1, i)
     }

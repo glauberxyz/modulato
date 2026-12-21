@@ -28,7 +28,10 @@ function fail(message) {
 }
 
 if (!target) fail('usage: npm create modulato@latest <directory>')
-if (!/^[a-z0-9-_.@/]+$/i.test(target)) fail(`invalid directory name "${target}"`)
+// Allow relative/absolute Windows paths (backslashes, drive prefix) alongside
+// POSIX paths, while rejecting shell metacharacters and control bytes.
+if (!/^(?:[a-z]:[\\/])?[a-z0-9-_.@/\\]+$/i.test(target))
+  fail(`invalid directory name "${target}"`)
 
 const dest = path.resolve(process.cwd(), target)
 const name = path

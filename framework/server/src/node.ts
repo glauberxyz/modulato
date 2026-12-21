@@ -20,19 +20,37 @@ function first(value: string | string[] | undefined): string | undefined {
  * so a `request.url` built from those alone would name a host the visitor
  * never typed.
  */
+/** Normalize a request target so it can never override the server's own origin. */
+export function safeRequestTarget(raw: string | undefined): string {
+  if (!raw) return '/'
+  // HTTP/1.1 proxies may send an absolute-form URI; keep only its path + query.
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw)
+      return parsed.pathname + parsed.search
+    } catch {
+      return '/'
+    }
+  }
+  // Protocol-relative `//evil.com/x` or `/\evil.com/x` would override `base`'s
+  // host in WHATWG URL resolution. Collapse leading slashes/backslashes.
+  if (/^[/\\]{2,}/.test(raw)) return `/${raw.replace(/^[/\\]+/, '')}`
+  return raw.startsWith('/') ? raw : `/${raw}`
+}
+
 export function requestUrl(req: IncomingMessage): string {
   const headers: IncomingHttpHeaders = req.headers
-  const proto = forwarded(headers['x-forwarded-proto']) ?? 'http'
+  const rawProto = forwarded(headers['x-forwarded-proto'])?.toLowerCase()
+  const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'http'
   const host = forwarded(headers['x-forwarded-host']) ?? headers.host ?? 'modulato.internal'
-  const raw = req.url ?? '/'
-  // A protocol-relative req.url (`//evil.com/x`) would override `base`'s host
-  // in `new URL(raw, base)`. Collapse leading slashes so the host stays ours.
-  const target = raw.startsWith('//') ? `/${raw.replace(/^\/+/, '')}` : raw
+  const target = safeRequestTarget(req.url)
   // A malformed forwarded value must not turn every request into a 500: fall
   // back to what the socket itself says, then to a placeholder.
   for (const base of [`${proto}://${host}`, `http://${headers.host}`, 'http://modulato.internal']) {
     try {
-      return new URL(target, base).toString()
+      const origin = new URL(base).origin
+      const resolved = new URL(target, origin)
+      if (resolved.origin === origin) return resolved.toString()
     } catch {}
   }
   return new URL('/', 'http://modulato.internal').toString()

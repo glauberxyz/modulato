@@ -26,6 +26,7 @@ const supportsStart = css.indexOf('@supports', layerStart)
 if (supportsStart === -1 || supportsStart > layerStart + '@layer properties{'.length)
   throw new Error('postprocess: @layer properties is not @supports-gated (already processed?)')
 const bodyStart = css.indexOf('{', supportsStart)
+if (bodyStart === -1) throw new Error('postprocess: missing `{` in @supports block')
 let depth = 0
 let bodyEnd = -1
 for (let i = bodyStart; i < css.length; i += 1) {

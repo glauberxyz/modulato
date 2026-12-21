@@ -18,6 +18,7 @@ import {
   type ColorSpec,
 } from 'modulato'
 import { createCookies } from './cookies'
+import { safeRequestTarget } from './node'
 
 export { nodeAction, ACTION_PREFIX } from './action'
 export type { ActionEntry, ActionsManifest } from './action'
@@ -71,14 +72,20 @@ function renderMetas(metas: HeadMeta[] = []): string {
  * A script body can't be HTML-escaped (that would change the JS/JSON), but it
  * must not be able to END the tag: the documented JSON-LD pattern is
  * `JSON.stringify(cmsData)`, which leaves `</script>` in a title intact — a
- * stored XSS. `<\/` and `<\!--` mean the same thing inside JS strings and JSON.
+ * stored XSS. JSON scripts use `\u003c` (valid RFC 8259 JSON, unlike `<\!--`);
+ * classic JS scripts escape `</script` and `<!--`.
  */
-const scriptBody = (text: string) =>
-  text.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
+const scriptBody = (text: string, isJson: boolean) =>
+  isJson
+    ? text.replaceAll('<', '\\u003c')
+    : text.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
 
 function renderScripts(scripts: HeadScript[] = []): string {
   return scripts
-    .map((s) => `<script${attrs(s, ['children'])}>${scriptBody(s.children ?? '')}</script>\n`)
+    .map((s) => {
+      const isJson = typeof s.type === 'string' && s.type.toLowerCase().includes('json')
+      return `<script${attrs(s, ['children'])}>${scriptBody(s.children ?? '', isJson)}</script>\n`
+    })
     .join('')
 }
 
@@ -203,7 +210,7 @@ export async function render({
   /** The config's `response` hook — runs once, before the page renders. */
   response?: ModulatoConfig['response']
 }): Promise<RenderResult> {
-  const safeUrl = url.startsWith('//') ? `/${url.replace(/^\/+/, '')}` : url
+  const safeUrl = safeRequestTarget(url)
   let parsed: URL
   try {
     parsed = new URL(safeUrl, 'http://modulato.internal')
