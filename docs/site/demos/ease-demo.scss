@@ -1,0 +1,115 @@
+@use '../styles/typography' as type;
+
+.ease-demo {
+  container-type: inline-size;
+
+  &__inner {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 20px;
+    align-items: center;
+  }
+
+  @container (min-width: 520px) {
+    &__inner {
+      grid-template-columns: 200px 1fr;
+    }
+  }
+
+  &__plot {
+    display: block;
+    width: 100%;
+    max-width: 220px;
+    margin: 0 auto;
+    overflow: visible;
+    touch-action: none;
+    user-select: none;
+  }
+
+  &__frame {
+    fill: var(--bg);
+    stroke: var(--rule);
+  }
+
+  &__linear {
+    stroke: var(--rule);
+    stroke-dasharray: 3 4;
+  }
+
+  &__arm {
+    stroke: var(--muted);
+    stroke-width: 1;
+  }
+
+  &__curve {
+    fill: none;
+    stroke: var(--fg);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+  }
+
+  &__handle {
+    fill: var(--bg);
+    stroke: var(--fg);
+    stroke-width: 2;
+    cursor: grab;
+    transition: r 0.15s;
+
+    &:hover { r: 11; }
+    &:active { cursor: grabbing; fill: var(--fg); }
+  }
+
+  &__side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  &__tracks {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  &__track {
+    position: relative;
+    height: 14px;
+    border-radius: 999px;
+    background: var(--bg);
+
+    em {
+      @include type.label;
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      font-style: normal;
+      color: var(--muted);
+    }
+
+    &--ghost .ease-demo__dot {
+      background: var(--rule);
+    }
+  }
+
+  &__dot {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--fg);
+  }
+
+  .ui-code.ease-demo__code {
+    width: 100%;
+    margin: 0;
+    background: var(--bg);
+
+    .ui-copy { background: var(--wash); }
+  }
+}

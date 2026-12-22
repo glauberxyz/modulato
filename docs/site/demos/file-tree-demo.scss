@@ -1,0 +1,70 @@
+@use '../styles/typography' as type;
+
+.file-tree-demo {
+  &__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+
+    @media (max-width: 520px) {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  &__tree {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    button {
+      @include type.code;
+      display: block;
+      padding: 1px 8px;
+      margin-left: -8px;
+      border: 0;
+      border-radius: 4px;
+      background: none;
+      color: var(--fg);
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+
+      &[data-folder] { color: var(--muted); }
+      &:hover { background: var(--bg); }
+      &[aria-pressed='true'] { background: var(--fg); color: var(--bg); }
+    }
+  }
+
+  &__note {
+    position: sticky;
+    top: 24px;
+    padding: 16px 18px;
+    border-radius: 10px;
+    background: var(--bg);
+
+    @media (max-width: 520px) {
+      position: static;
+      order: -1;
+    }
+  }
+
+  &__name {
+    @include type.code;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 6px;
+    font-weight: 700;
+
+    span {
+      @include type.label;
+      color: var(--muted);
+    }
+  }
+
+  &__text {
+    @include type.small;
+    margin: 0;
+  }
+}

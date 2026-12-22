@@ -21,6 +21,16 @@ export default motion({
       reduced: { y: 0, duration: 0, at: 0, stagger: 0 },
     },
   },
+  // The five selling points: each header rises as it scrolls into view.
+  // `start` is where the point's top crosses the viewport (0 top, 1 bottom).
+  points: {
+    start: 0.85,
+    y: 28,
+    duration: 1,
+    stagger: 0.08,
+    ease: 'expo.out',
+    reduced: { y: 0, duration: 0, stagger: 0 },
+  },
   // A circle of tall pillars, front-on. count/radius/height shape the
   // sequence; camHeight looks down from slightly above (0 = dead level),
   // camDist pulls the camera back, bandY places the circle vertically on
@@ -55,3 +65,8 @@ export default motion({
     phone: { size: 0.352 },
   },
 })
+export const keywords: Record<string, string[]> = {
+  points: ['selling points', 'features', 'scroll reveal', 'section headers'],
+  scene: ['pillars', 'hero background', '3d'],
+  print: ['halftone', 'dots', 'cmyk'],
+}

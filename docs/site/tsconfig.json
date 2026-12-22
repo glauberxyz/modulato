@@ -14,13 +14,16 @@
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
-    "types": ["vite/client"]
+    "types": ["vite/client", "@modulato/gpu/shaders"]
   },
   "include": [
     "app.tsx",
-    "intro.ts",
-    "motion.ts",
+    "tokens",
     "shell",
+    "lib",
+    "chapters",
+    "demos",
+    "transitions",
     "pages",
     "vite.config.ts"
   ]

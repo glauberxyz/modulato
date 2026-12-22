@@ -16,7 +16,8 @@ import tokens from './motion'
  * Apache-2.0. Their React component only accepts a static image, so feeding
  * it a live scene means mounting the shader ourselves.
  *
- * Runs on the framework ticker; `scene` and `print` tokens tweak live.
+ * Runs on the framework ticker (skipped while scrolled out of view); `scene`
+ * and `print` tokens tweak live.
  */
 export function Scene() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -92,6 +93,9 @@ export function Scene() {
     ]
 
     renderRef.current = (timeMs) => {
+      // The hero scrolls away on the landing page — a raymarch nobody can
+      // see is a laptop fan for nothing.
+      if (canvas.getBoundingClientRect().bottom <= 0) return
       const t = resolveTokens(tokens)
       const { speed, radius, height, count, camHeight, camDist, bandY, highlightCap, clear } = t.scene
       const print = t.print

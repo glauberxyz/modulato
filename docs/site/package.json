@@ -11,6 +11,7 @@
     "dev:plain": "modulato dev --port 5174 --strictPort"
   },
   "dependencies": {
+    "@modulato/gpu": "*",
     "@modulato/gsap": "*",
     "@modulato/server": "*",
     "@modulato/tweak": "*",

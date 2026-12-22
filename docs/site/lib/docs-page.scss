@@ -1,0 +1,116 @@
+@use '../styles/typography' as type;
+
+// The article column is centered on the PAGE, not on what the sidebar
+// leaves — until the two would touch, then it steps right of the sidebar.
+.docs-page {
+  min-height: 100dvh;
+  background: var(--bg);
+  padding: 96px 24px 120px;
+
+  @media (max-width: 959px) {
+    padding-top: 104px;
+  }
+
+  &__article {
+    width: min(640px, 100%);
+    margin: 0 auto;
+
+    @media (min-width: 960px) {
+      margin-left: max(280px, calc((100% - 640px) / 2));
+    }
+  }
+
+  &__group {
+    @include type.label;
+    margin: 0 0 12px;
+    color: var(--muted);
+  }
+
+  &__title {
+    @include type.heading;
+    margin: 0 0 20px;
+  }
+
+  // ── Chapter prose ────────────────────────────────────────────────────
+  // Direct children of the article only, so a demo's own markup never
+  // inherits prose margins and type.
+  &__article {
+    > .lede {
+      @include type.lede;
+      margin: 0 0 28px;
+    }
+
+    > p, > ul > li, > ol > li {
+      @include type.body;
+    }
+
+    > p {
+      margin: 0 0 16px;
+    }
+
+    > ul, > ol {
+      margin: 0 0 16px;
+      padding-left: 20px;
+    }
+
+    > ul > li, > ol > li { margin-bottom: 4px; }
+
+    > h2 {
+      @include type.subheading;
+      margin: 48px 0 12px;
+    }
+
+    > p, > ul, > ol {
+      a {
+        color: inherit;
+        text-decoration: underline;
+        text-decoration-color: var(--rule);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+        transition: text-decoration-color 0.2s;
+
+        &:hover { text-decoration-color: var(--fg); }
+      }
+
+      code {
+        @include type.code;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--wash);
+      }
+    }
+  }
+
+  // ── Prev / next ─────────────────────────────────────────────────────
+  &__pager {
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    margin-top: 72px;
+    padding-top: 24px;
+    border-top: 1px solid var(--rule);
+
+    a {
+      @include type.subheading;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--fg);
+      text-decoration: none;
+
+      span {
+        @include type.small;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--muted);
+      }
+
+      &[data-dir='next'] {
+        margin-left: auto;
+        align-items: flex-end;
+        text-align: right;
+      }
+    }
+  }
+}
