@@ -161,10 +161,23 @@ if (typeof window !== 'undefined') {
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
+function collectOwned(items: unknown[] | undefined, owned: Set<unknown>): void {
+  if (!Array.isArray(items)) return
+  for (const item of items) {
+    if (!item || owned.has(item)) continue
+    owned.add(item)
+    const nested = item as { data?: unknown[]; contexts?: Array<{ data?: unknown[] }> }
+    if (Array.isArray(nested.data)) collectOwned(nested.data, owned)
+    if (Array.isArray(nested.contexts)) {
+      for (const sub of nested.contexts) collectOwned(sub?.data, owned)
+    }
+  }
+}
+
 function contextTriggers(ctx: gsap.Context, ST: ScrollTriggerApi) {
-  const data = (ctx as unknown as { data?: unknown[] }).data
-  if (!Array.isArray(data) || !data.length) return []
-  const owned = new Set<unknown>(data)
+  const owned = new Set<unknown>()
+  collectOwned((ctx as unknown as { data?: unknown[] }).data, owned)
+  if (!owned.size) return []
   return ST.getAll().filter((t) => owned.has(t))
 }
 
@@ -241,7 +254,12 @@ export function useMotion(
     userCleanup: void | (() => void)
     adopted: boolean
   } | null>(null)
+  const pendingEntry = useRef<((pageEl: HTMLElement) => void) | null>(null)
   const build = (el: HTMLElement, adopted: boolean) => {
+    if (pendingEntry.current) {
+      pendingBuilds.delete(pendingEntry.current)
+      pendingEntry.current = null
+    }
     let userCleanup: void | (() => void) = undefined
     const ctx = gsap.context(() => {
       userCleanup = createRef.current({ element: el, q: gsap.utils.selector(el), gsap })
@@ -270,11 +288,14 @@ export function useMotion(
     if (phaseRef.current !== 'entering') return undefined
     const entry = (pageEl: HTMLElement) => {
       pendingBuilds.delete(entry)
+      if (pendingEntry.current === entry) pendingEntry.current = null
       if (!built.current) build(pageEl, false)
     }
+    pendingEntry.current = entry
     pendingBuilds.add(entry)
     return () => {
       pendingBuilds.delete(entry)
+      if (pendingEntry.current === entry) pendingEntry.current = null
       // If PREPARE built the context early and we unmounted before the passive
       // effect ran to adopt it, tear it down here so nothing leaks.
       if (built.current && !built.current.adopted) teardown()

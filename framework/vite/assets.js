@@ -453,9 +453,11 @@ function sdf(contours, viewBox, size, spread, forceEvenOdd) {
       ])
     }
   }
-  // Bucket segments into cells one spread wide: the nearest segment within
-  // `spread` of a pixel is then always in its own cell or a neighbour.
-  const cell = Math.max(1, spread)
+  // Bucket segments into cells at least one spread wide (so the nearest
+  // segment within `spread` is always in its own cell or an adjacent one),
+  // while capping grid dimensions to ~64x64 so `?sdf&size=4096&spread=1`
+  // cannot allocate 16M+ bucket arrays and OOM Node.
+  const cell = Math.max(1, spread, Math.ceil(Math.max(width, height) / 64))
   const cols = Math.ceil(width / cell) + 1
   const rows = Math.ceil(height / cell) + 1
   const grid = Array.from({ length: cols * rows }, () => [])

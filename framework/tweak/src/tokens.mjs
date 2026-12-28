@@ -47,16 +47,12 @@ export function scanMotionFiles(root) {
   return files
 }
 
-/** Validate a root-relative token-module id and return its absolute path. */
-export function resolveMotionFile(root, file) {
-  if (typeof file !== 'string') throw new Error('file must be a string')
-  const normRoot = path.resolve(root)
-  const abs = path.resolve(normRoot, `.${path.sep}${file.replace(/^\/+/, '')}`)
+function validateTokenPath(normRoot, abs, file) {
   const base = path.basename(abs)
   if (!abs.startsWith(normRoot + path.sep))
     throw new Error(`not a token module in this project: ${file}`)
   const rel = path.relative(normRoot, abs).split(path.sep)
-  if (rel.some((seg) => seg === 'node_modules' || seg.startsWith('.')))
+  if (rel.some((seg) => seg.toLowerCase() === 'node_modules' || seg.startsWith('.')))
     throw new Error(`not a token module in this project: ${file}`)
   // type.ts and color.ts are the SITE-WIDE ones only: a stray pages/x/type.ts
   // is not a token module, and writing to it would be writing to a file
@@ -71,13 +67,38 @@ export function resolveMotionFile(root, file) {
       abs === path.join(normRoot, 'motion.ts') ||
       rel[0] === 'pages' ||
       rel[0] === 'transitions')
-  if (!(isMotionFile || isSiteSingleton) || !fs.existsSync(abs) || !fs.statSync(abs).isFile())
+  if (!(isMotionFile || isSiteSingleton))
+    throw new Error(`not a token module in this project: ${file}`)
+}
+
+/** Validate a root-relative token-module id and return its real absolute path. */
+export function resolveMotionFile(root, file) {
+  if (typeof file !== 'string') throw new Error('file must be a string')
+  const normRoot = path.resolve(root)
+  const abs = path.resolve(normRoot, `.${path.sep}${file.replace(/^[/\\]+/, '')}`)
+  validateTokenPath(normRoot, abs, file)
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile())
     throw new Error(`not a token module in this project: ${file}`)
   const realRoot = fs.realpathSync(normRoot)
   const realAbs = fs.realpathSync(abs)
-  if (!realAbs.startsWith(realRoot + path.sep))
-    throw new Error(`not a token module in this project: ${file}`)
-  return abs
+  // Re-validate after symlink resolution so a symlink at a valid token path
+  // pointing to `.env`, `node_modules/`, or another file cannot bypass checks.
+  validateTokenPath(realRoot, realAbs, file)
+  return realAbs
+}
+
+/** Write `content` to `filePath` atomically via a temp file in the same dir. */
+function writeFileAtomic(filePath, content) {
+  const tmp = `${filePath}.modulato-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`
+  try {
+    fs.writeFileSync(tmp, content)
+    fs.renameSync(tmp, filePath)
+  } catch (error) {
+    try {
+      fs.rmSync(tmp, { force: true })
+    } catch {}
+    throw error
+  }
 }
 
 
@@ -215,8 +236,14 @@ const STYLESHEETS = new Set(['.scss', '.css', '.sass'])
 const REFERENCING = new Set(['.scss', '.css', '.sass', '.ts', '.tsx', '.js', '.jsx'])
 
 function walkProject(dir, realRoot, out = []) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+  let entries
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name.toLowerCase() === 'node_modules') continue
     if (entry.isSymbolicLink()) continue
     const abs = path.join(dir, entry.name)
     if (entry.isDirectory()) {
@@ -225,7 +252,7 @@ function walkProject(dir, realRoot, out = []) {
     } else if (entry.isFile() && REFERENCING.has(path.extname(entry.name))) {
       try {
         const real = fs.realpathSync(abs)
-        if (real.startsWith(realRoot + path.sep)) out.push(abs)
+        if (real.startsWith(realRoot + path.sep)) out.push(real)
       } catch {
         /* unreadable or broken path — skip */
       }
@@ -262,8 +289,8 @@ export function renameColor(root, from, to) {
   if (
     !VALID_NAME.test(oldName) ||
     !VALID_NAME.test(newName) ||
-    UNSAFE_KEYS.has(oldName) ||
-    UNSAFE_KEYS.has(newName)
+    !isSafeTokenKey(oldName) ||
+    !isSafeTokenKey(newName)
   )
     throw new Error(
       `not a usable custom-property name: "${to}" — letters, digits, _ and - only, starting with a letter`,
@@ -276,89 +303,80 @@ export function renameColor(root, from, to) {
   const abs = resolveMotionFile(normRoot, colorFile)
   const source = fs.readFileSync(abs, 'utf8')
 
-  // Scope the key rename to the colors({...}) literal, so a color NAMED in a
-  // comment or a string elsewhere in the file is left alone.
-  const stripped = blankComments(source)
-  const callAt = stripped.search(/\bcolors\s*\(/)
-  if (callAt === -1) throw new Error('no colors({...}) call in color.ts')
-  const open = stripped.indexOf('{', callAt)
-  if (open === -1) throw new Error('unbalanced braces in color.ts')
-  let depth = 0
-  let close = -1
-  let quote = null
-  for (let i = open; i < stripped.length; i += 1) {
-    const ch = stripped[i]
-    if (quote) {
-      if (ch === '\\') {
-        i += 1
-      } else if (ch === quote) {
-        quote = null
-      }
-      continue
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      quote = ch
-      continue
-    }
-    if (ch === '{') depth += 1
-    else if (ch === '}') {
-      depth -= 1
-      if (depth === 0) {
-        close = i
-        break
-      }
-    }
-  }
-  if (close === -1) throw new Error('unbalanced braces in color.ts')
+  // Locate the key span via the Babel AST (through magicast) rather than regex
+  // slicing, so comments between key and `:` or string values containing
+  // `name:` can never corrupt or silently skip the rename.
+  const mod = parseModule(source)
+  const target = unwrap(mod)
+  const ast = target?.$ast
+  if (!ast || ast.type !== 'ObjectExpression')
+    throw new Error('no colors({...}) object literal in color.ts')
 
-  const body = source.slice(open, close)
-  // Keys are searched with comments blanked out: `// muted: captions` above
-  // the real key would otherwise be the one renamed.
-  const bare = stripped.slice(open, close)
-  const keyRe = new RegExp(`(^|[\\s,{])(['"]?)${oldName}\\2(\\s*:)`, 'm')
-  const key = keyRe.exec(bare)
-  if (!key) throw new Error(`no color named "${oldName}" in color.ts`)
-  if (new RegExp(`(^|[\\s,{])(['"]?)${newName}\\2(\\s*:)`, 'm').test(bare))
-    throw new Error(`color.ts already has a color named "${newName}"`)
+  let targetKeyNode = null
+  for (const prop of ast.properties) {
+    if (prop.type !== 'ObjectProperty' && prop.type !== 'Property') continue
+    if (prop.computed) continue
+    const keyName =
+      prop.key.type === 'Identifier'
+        ? prop.key.name
+        : prop.key.type === 'StringLiteral' || prop.key.type === 'Literal'
+          ? String(prop.key.value)
+          : null
+    if (keyName === newName)
+      throw new Error(`color.ts already has a color named "${newName}"`)
+    if (keyName === oldName && !targetKeyNode) targetKeyNode = prop.key
+  }
+  if (
+    !targetKeyNode ||
+    typeof targetKeyNode.start !== 'number' ||
+    typeof targetKeyNode.end !== 'number'
+  )
+    throw new Error(`no color named "${oldName}" in color.ts`)
+
   // Quote the new key only when it needs it — a dashed name is not an
   // identifier, and an unquoted one would be a syntax error.
-  const quoted = VALID_NAME.test(newName) && !newName.includes('-')
-  const replacement = quoted ? `$1${newName}$3` : `$1'${newName}'$3`
-  const at = key.index
-  const end = at + key[0].length
-  fs.writeFileSync(
-    abs,
-    source.slice(0, open) +
-      body.slice(0, at) +
-      body.slice(at, end).replace(keyRe, replacement) +
-      body.slice(end) +
-      source.slice(close),
-  )
+  const canBeBare = VALID_NAME.test(newName) && !newName.includes('-')
+  const keyText = canBeBare ? newName : `'${newName}'`
+  const colorSourceWithKey =
+    source.slice(0, targetKeyNode.start) + keyText + source.slice(targetKeyNode.end)
 
   const readRe = new RegExp(`(var\\(\\s*--)${oldName}(?![\\w-])`, 'g')
-  const cssDeclRe = new RegExp(`(--)${oldName}(?![\\w-])(\\s*:)`, 'g')
+  // Require a declaration-start boundary before `--` and reject `::`
+  // pseudo-elements so BEM selectors like `.btn--muted:hover` or
+  // `.card--muted::after` are never corrupted.
+  const cssDeclRe = new RegExp(`(^|[\\s{;(])(--)${oldName}(?![\\w-])(\\s*:(?!:))`, 'gm')
   // In JS/TS, only quoted custom-property keys (`'--ink': ...`) are CSS
   // declarations — bare `--ink :` could be a decrement inside a ternary.
   const jsDeclRe = new RegExp(`((['"])--)${oldName}(\\2\\s*:)`, 'g')
   const realRoot = fs.realpathSync(normRoot)
+
+  // Compute every rewrite in memory before mutating disk so a read error
+  // partway through never leaves color.ts and referencing files out of sync.
+  const pendingWrites = new Map()
   const files = []
   let renamed = 0
-  // color.ts itself is walked too (its key is already renamed above): an
+  // color.ts itself is walked too (starting from its renamed-key text): an
   // alias like `rule: 'var(--muted)'` is a read like any other.
   for (const file of walkProject(normRoot, realRoot)) {
-    const text = fs.readFileSync(file, 'utf8')
+    const text = file === abs ? colorSourceWithKey : fs.readFileSync(file, 'utf8')
     let hits = 0
     const isStyle = STYLESHEETS.has(path.extname(file))
     const next = text
       .replace(readRe, (...m) => ((hits += 1), `${m[1]}${newName}`))
       .replace(isStyle ? cssDeclRe : jsDeclRe, (...m) =>
-        isStyle ? ((hits += 1), `${m[1]}${newName}${m[2]}`) : ((hits += 1), `${m[1]}${newName}${m[3]}`),
+        isStyle
+          ? ((hits += 1), `${m[1]}${m[2]}${newName}${m[3]}`)
+          : ((hits += 1), `${m[1]}${newName}${m[3]}`),
       )
+    if (file === abs) pendingWrites.set(abs, next)
     if (!hits) continue
-    fs.writeFileSync(file, next)
-    files.push({ file: `/${path.relative(normRoot, file).split(path.sep).join('/')}`, hits })
+    pendingWrites.set(file, next)
+    files.push({ file: `/${path.relative(realRoot, file).split(path.sep).join('/')}`, hits })
     renamed += hits
   }
+  if (!pendingWrites.has(abs)) pendingWrites.set(abs, colorSourceWithKey)
+
+  for (const [file, content] of pendingWrites) writeFileAtomic(file, content)
   return { renamed, files }
 }
 
@@ -421,6 +439,6 @@ export function writeTokens(root, file, changes) {
   const { code } = generateCode(mod, { format: detectFormat(source) })
   // Recast drops a trailing newline when it reprints; a file that had one
   // keeps it, so a save never shows up as a spurious no-newline-at-EOF.
-  fs.writeFileSync(abs, source.endsWith('\n') && !code.endsWith('\n') ? `${code}\n` : code)
+  writeFileAtomic(abs, source.endsWith('\n') && !code.endsWith('\n') ? `${code}\n` : code)
   return applied
 }

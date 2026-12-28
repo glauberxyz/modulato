@@ -23,30 +23,74 @@ function first(value: string | string[] | undefined): string | undefined {
 /** Normalize a request target so it can never override the server's own origin. */
 export function safeRequestTarget(raw: string | undefined): string {
   if (!raw) return '/'
+  let candidate: string
   // HTTP/1.1 proxies may send an absolute-form URI; keep only its path + query.
   if (/^https?:\/\//i.test(raw)) {
     try {
       const parsed = new URL(raw)
-      return parsed.pathname + parsed.search
+      candidate = `/${parsed.pathname.replace(/^[/\\]+/, '')}${parsed.search}`
     } catch {
       return '/'
     }
+  } else {
+    // Protocol-relative `//evil.com/x`, `/\evil.com/x`, or `\evil.com/x` would
+    // override `base`'s host in WHATWG URL resolution. Collapse leading
+    // slashes/backslashes unconditionally.
+    candidate = `/${raw.replace(/^[/\\]+/, '')}`
   }
-  // Protocol-relative `//evil.com/x` or `/\evil.com/x` would override `base`'s
-  // host in WHATWG URL resolution. Collapse leading slashes/backslashes.
-  if (/^[/\\]{2,}/.test(raw)) return `/${raw.replace(/^[/\\]+/, '')}`
-  return raw.startsWith('/') ? raw : `/${raw}`
+  try {
+    const check = new URL(candidate, 'http://modulato.internal')
+    if (check.origin !== 'http://modulato.internal') return '/'
+  } catch {
+    return '/'
+  }
+  return candidate
 }
 
-export function requestUrl(req: IncomingMessage): string {
+function validHost(value: string | undefined): string | undefined {
+  if (!value || /[\s/@\\?#\x00-\x1f\x7f]/.test(value)) return undefined
+  try {
+    const parsed = new URL(`http://${value}`)
+    if (
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.username ||
+      parsed.password
+    )
+      return undefined
+    return parsed.host
+  } catch {
+    return undefined
+  }
+}
+
+function shouldTrustProxy(trustProxy?: boolean): boolean {
+  if (trustProxy !== undefined) return trustProxy
+  return (
+    Boolean(process.env.VERCEL) ||
+    process.env.MODULATO_TRUST_PROXY === '1' ||
+    process.env.MODULATO_TRUST_PROXY === 'true'
+  )
+}
+
+export function requestUrl(req: IncomingMessage, options?: { trustProxy?: boolean }): string {
   const headers: IncomingHttpHeaders = req.headers
-  const rawProto = forwarded(headers['x-forwarded-proto'])?.toLowerCase()
-  const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'http'
-  const host = forwarded(headers['x-forwarded-host']) ?? headers.host ?? 'modulato.internal'
+  const trustProxy = shouldTrustProxy(options?.trustProxy)
+  const rawProto = trustProxy ? forwarded(headers['x-forwarded-proto'])?.toLowerCase() : undefined
+  const socketEncrypted = Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted)
+  const proto =
+    rawProto === 'https' || rawProto === 'http' ? rawProto : socketEncrypted ? 'https' : 'http'
+  const forwardedHost = trustProxy ? validHost(forwarded(headers['x-forwarded-host'])) : undefined
+  const directHost = validHost(first(headers.host))
+  const host = forwardedHost ?? directHost ?? 'modulato.internal'
   const target = safeRequestTarget(req.url)
   // A malformed forwarded value must not turn every request into a 500: fall
   // back to what the socket itself says, then to a placeholder.
-  for (const base of [`${proto}://${host}`, `http://${headers.host}`, 'http://modulato.internal']) {
+  const bases = [`${proto}://${host}`]
+  if (directHost) bases.push(`${socketEncrypted ? 'https' : 'http'}://${directHost}`)
+  bases.push('http://modulato.internal')
+  for (const base of bases) {
     try {
       const origin = new URL(base).origin
       const resolved = new URL(target, origin)
@@ -57,19 +101,31 @@ export function requestUrl(req: IncomingMessage): string {
 }
 
 /**
- * A forwarded header's client-side value. Behind more than one proxy, Node
- * joins the repeats as `https, http`; the first entry is the visitor's.
+ * A forwarded header's trusted-proxy value. Proxies that append to existing
+ * headers place their own value last, so reading the rightmost entry prevents
+ * a client-prepended header from spoofing host or protocol.
  */
 function forwarded(value: string | string[] | undefined): string | undefined {
-  return first(value)?.split(',')[0].trim() || undefined
+  const raw = Array.isArray(value) ? value.at(-1) : value
+  if (!raw) return undefined
+  const parts = raw
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+  return parts.at(-1) || undefined
 }
 
 /** Node request headers as a web `Headers`. */
 export function requestHeaders(req: IncomingMessage): Headers {
   const headers = new Headers()
   for (const [key, value] of Object.entries(req.headers)) {
-    if (typeof value === 'string') headers.set(key, value)
-    else if (Array.isArray(value)) for (const item of value) headers.append(key, item)
+    // Skip HTTP/2 pseudo-headers (`:method`, `:path`, `:scheme`, `:authority`),
+    // which are illegal Fetch Headers names and throw TypeError.
+    if (key.startsWith(':')) continue
+    try {
+      if (typeof value === 'string') headers.set(key, value)
+      else if (Array.isArray(value)) for (const item of value) headers.append(key, item)
+    } catch {}
   }
   return headers
 }

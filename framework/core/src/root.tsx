@@ -79,6 +79,7 @@ export function ModulatoRoot({
   stateRef.current = state
   const els = useRef(new Map<string, HTMLElement>())
   const token = useRef(0)
+  const transitionToken = useRef(0)
   const seq = useRef(0)
   const targetScroll = useRef(0)
   const trigger = useRef<HTMLElement | null>(null)
@@ -102,13 +103,17 @@ export function ModulatoRoot({
         console.error(`[modulato] navigate() refused malformed URL "${path}"`)
         return
       }
+      // Anything but http(s) (`javascript:`, `data:`, same-origin `blob:`) is
+      // refused unconditionally before origin comparison, since `new URL('blob:https://same-origin/...')`
+      // shares `window.location.origin` per WHATWG URL rules.
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        console.error(`[modulato] navigate() refused "${path}"`)
+        return
+      }
       // Another origin is a plain page load — never a route of this site with
-      // the origin dropped. Anything but http(s) (`javascript:`, `data:`) is
-      // refused: `navigate(query.next)` must not become a script sink.
+      // the origin dropped.
       if (url.origin !== window.location.origin) {
-        if (url.protocol === 'http:' || url.protocol === 'https:')
-          window.location.assign(url.href)
-        else console.error(`[modulato] navigate() refused "${path}"`)
+        window.location.assign(url.href)
         return
       }
       const pathname = url.pathname
@@ -121,10 +126,13 @@ export function ModulatoRoot({
       const showing = stateRef.current.next?.path ?? stateRef.current.current.path
       if (!opts.pop && pathname === showing) {
         trigger.current = null
-        // A page still LOADING (no transition yet) is abandoned: this click
-        // came after it, so the reader is staying here.
-        if (!stateRef.current.next) {
-          token.current += 1
+        // Always invalidate any in-flight load for another route, even if a
+        // transition is currently animating to `showing`.
+        token.current += 1
+        if (stateRef.current.next) {
+          transitionToken.current = token.current
+          setPhase('transition')
+        } else {
           setPhase('idle')
         }
         const target = url.pathname + url.search + url.hash
@@ -193,6 +201,7 @@ export function ModulatoRoot({
       const wants = opts.restoreScroll ?? config?.restore
       const remembered = wants ? scrollMemory.get(pathname) : undefined
       targetScroll.current = wants === false ? 0 : (opts.scrollY ?? remembered ?? 0)
+      transitionToken.current = t
       setPhase('transition')
       setState((s) => ({ current: s.current, next: entry }))
     },
@@ -215,6 +224,8 @@ export function ModulatoRoot({
     const next = state.next!
     // Captured now: a later click (even a shallow one) re-points the ref.
     const via = trigger.current
+    const activeToken = transitionToken.current
+    const controller = new AbortController()
     let cancelled = false
 
     const fromEl = els.current.get(from.key)
@@ -222,6 +233,11 @@ export function ModulatoRoot({
 
     let shared: ReturnType<typeof collectSharedPairs> = []
     if (fromEl && toEl) {
+      // Cancel any stale WAAPI fill:forwards animations left on `fromEl` by an
+      // interrupted earlier transition before measuring and preparing.
+      if (typeof fromEl.getAnimations === 'function') {
+        for (const anim of fromEl.getAnimations()) anim.cancel()
+      }
       // PREPARE — synchronous, before this frame paints.
       prepareOutgoing(fromEl, targetScroll.current)
       // `/about#team` from another page lands on #team, not at the top. The
@@ -234,7 +250,6 @@ export function ModulatoRoot({
         window.scrollTo(0, anchor.getBoundingClientRect().top + window.scrollY)
         fromEl.style.top = `${parseFloat(fromEl.style.top) + (window.scrollY - aimed)}px`
       }
-      pendingHash.current = ''
       // The window is now at the incoming page's scroll. Let motion layers
       // establish scroll-driven layout (pins, scrubbed transforms) BEFORE the
       // shared pairs are measured — their triggers otherwise live in passive
@@ -250,10 +265,12 @@ export function ModulatoRoot({
 
     const commit = () => {
       if (cancelled) return
+      pendingHash.current = ''
       if (trigger.current === via) trigger.current = null
       if (next.meta.title) document.title = next.meta.title
       setState({ current: next, next: null })
-      setPhase('idle')
+      if (token.current === activeToken) setPhase('idle')
+      if (DEV) window.dispatchEvent(new Event('modulato:route'))
     }
 
     void (async () => {
@@ -275,8 +292,13 @@ export function ModulatoRoot({
               to: { element: toEl, route: toInfo(next) },
               trigger: via,
               shared,
+              signal: controller.signal,
             })
-          : crossfade({ from: { element: fromEl }, to: { element: toEl } })
+          : crossfade({
+              from: { element: fromEl },
+              to: { element: toEl },
+              signal: controller.signal,
+            })
         if (DEV) syncWaapiSpeed()
         await running
       } catch (error) {
@@ -287,6 +309,10 @@ export function ModulatoRoot({
 
     return () => {
       cancelled = true
+      controller.abort()
+      if (fromEl && typeof fromEl.getAnimations === 'function') {
+        for (const anim of fromEl.getAnimations()) anim.cancel()
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nextKey])
@@ -319,7 +345,11 @@ export function ModulatoRoot({
       } catch {
         return
       }
-      if (url.origin !== window.location.origin) return
+      if (
+        (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+        url.origin !== window.location.origin
+      )
+        return
       // Only the fragment differs (`/about#team` while on /about?x): the
       // browser's own anchor jump is the right behaviour — it also sets
       // `:target` — and its popstate is already shallow.
@@ -369,9 +399,13 @@ export function ModulatoRoot({
       // connection, or with a deliberately long transition.
       const showing = stateRef.current.next?.path ?? stateRef.current.current.path
       if (window.location.pathname === showing) {
-        // A page still loading for a link is abandoned, as in navigate().
-        if (!stateRef.current.next) {
-          token.current += 1
+        // Always cancel any pending load for another route, even while a
+        // transition to `showing` is active.
+        token.current += 1
+        if (stateRef.current.next) {
+          transitionToken.current = token.current
+          setPhase('transition')
+        } else {
           setPhase('idle')
         }
         return

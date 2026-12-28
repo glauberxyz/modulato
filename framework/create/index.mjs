@@ -40,8 +40,14 @@ const name = path
   .replace(/[^a-z0-9-]+/g, '-')
   .replace(/^-+|-+$/g, '') || 'modulato-site'
 
-if (fs.existsSync(dest)) {
-  if (!fs.statSync(dest).isDirectory())
+let destStat = null
+try {
+  destStat = fs.lstatSync(dest)
+} catch (err) {
+  if (err?.code !== 'ENOENT') fail(`cannot access ${target}: ${err?.message ?? err}`)
+}
+if (destStat) {
+  if (destStat.isSymbolicLink() || !destStat.isDirectory())
     fail(`${target} exists and is not a directory — nothing was created`)
   if (fs.readdirSync(dest).length > 0)
     fail(`${target} exists and is not empty — nothing was created`)

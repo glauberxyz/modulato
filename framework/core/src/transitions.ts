@@ -13,6 +13,8 @@ export interface TransitionRunContext {
   trigger: HTMLElement | null
   /** Matched <Shared> pairs, rects pre-measured — feed them to flipShared(). */
   shared: SharedPair[]
+  /** Aborted when another navigation interrupts this transition mid-flight. */
+  signal?: AbortSignal
 }
 
 export interface TransitionDef {
@@ -84,10 +86,13 @@ export function prepareOutgoing(fromEl: HTMLElement, scrollY: number): void {
 export async function crossfade({
   from,
   to,
+  signal,
 }: {
   from: { element: HTMLElement }
   to: { element: HTMLElement }
+  signal?: AbortSignal
 }): Promise<void> {
+  if (signal?.aborted) return
   const duration = 450
   const out = from.element.animate([{ opacity: 1 }, { opacity: 0 }], {
     duration,
@@ -99,7 +104,16 @@ export async function crossfade({
     easing: 'ease',
     fill: 'forwards',
   })
-  await Promise.all([out.finished, inn.finished]).catch(() => {
+  const cancel = () => {
+    out.cancel()
+    inn.cancel()
+  }
+  signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    await Promise.all([out.finished, inn.finished])
+  } catch {
     /* cancelled — commit anyway */
-  })
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+  }
 }

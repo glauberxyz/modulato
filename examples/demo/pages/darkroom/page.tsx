@@ -58,10 +58,10 @@ export default function Darkroom() {
   // reads the same query this does.
   const applied = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (preset === applied.current) return
-    applied.current = preset
-    const next = preset ? PRESETS[preset] : undefined
-    if (next) patch(next)
+    const key = preset && Object.hasOwn(PRESETS, preset) ? preset : 'magazine'
+    if (key === applied.current) return
+    applied.current = key
+    patch(PRESETS[key])
   }, [preset, patch])
 
   const applyPreset = (key: string) => setSearchParam('preset', key)
@@ -71,7 +71,7 @@ export default function Darkroom() {
       <div className="dark-room__panel" data-lenis-prevent="">
         <Choice
           label="Preset"
-          value={preset ?? 'magazine'}
+          value={preset && Object.hasOwn(PRESETS, preset) ? preset : 'magazine'}
           options={[
             { value: 'newsprint', label: 'Newsprint' },
             { value: 'magazine', label: 'Magazine' },

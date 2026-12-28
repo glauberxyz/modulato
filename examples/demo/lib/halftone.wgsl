@@ -62,7 +62,11 @@ const shiftK = 0.0;
 const PI = 3.14159265358979323846;
 
 fn sst(edge0: f32, edge1: f32, x: f32) -> f32 {
-  let t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+  let d = edge1 - edge0;
+  if (abs(d) < 1e-6) {
+    return select(0.0, 1.0, x >= edge1);
+  }
+  let t = clamp((x - edge0) / d, 0.0, 1.0);
   return t * t * (3.0 - 2.0 * t);
 }
 
@@ -124,14 +128,18 @@ fn cellCenterPos(uv: vec2f, cellOffset: vec2f, channelIdx: f32) -> vec2f {
   return cellCenter + (randomRG(cellCenter + channelIdx * 50.0) - 0.5) * u.gridNoise;
 }
 
-fn gridToImageUV(cellCenter: vec2f, cosA: f32, sinA: f32, shift: f32, pad: vec2f) -> vec2f {
-  let uv = (mat2x2f(cosA, -sinA, sinA, cosA) * (cellCenter - shift)) * pad + 0.5;
+fn applyCover(uv: vec2f) -> vec2f {
   let win = select(
     vec2f(u.imageAspectRatio / u.sourceAspect, 1.0),
     vec2f(1.0, u.sourceAspect / u.imageAspectRatio),
     u.imageAspectRatio > u.sourceAspect,
   );
   return mix(uv, (uv - 0.5) * win + 0.5, u.cover);
+}
+
+fn gridToImageUV(cellCenter: vec2f, cosA: f32, sinA: f32, shift: f32, pad: vec2f) -> vec2f {
+  let uv = (mat2x2f(cosA, -sinA, sinA, cosA) * (cellCenter - shift)) * pad + 0.5;
+  return applyCover(uv);
 }
 
 fn colorMask(pos: vec2f, cellCenter: vec2f, rad: f32, transparency: f32, channelAddon: f32,
@@ -184,26 +192,46 @@ fn main(@location(0) v_uv: vec2f) -> @location(0) vec4f {
   let isJoined = u.type_ > 0.5;
   let w = i32(u.window);
 
-  for (var dy: i32 = -2; dy <= 2; dy++) {
-    for (var dx: i32 = -2; dx <= 2; dx++) {
-      if (abs(dx) > w || abs(dy) > w) { continue; }
-      let cellOffset = vec2f(f32(dx), f32(dy));
+  if (u.type_ < 1.5) {
+    for (var dy: i32 = -2; dy <= 2; dy++) {
+      for (var dx: i32 = -2; dx <= 2; dx++) {
+        if (abs(dx) > w || abs(dy) > w) { continue; }
+        let cellOffset = vec2f(f32(dx), f32(dy));
 
-      let ccC = cellCenterPos(uvC, cellOffset, 0.0);
-      let texC = textureSampleLevel(image, imageSampler, gridToImageUV(ccC, cosC, sinC, shiftC, pad), 0.0);
-      outMask.x += colorMask(uvC, ccC, getCyan(texC), insideImageBox * texC.a, u.floodC, u.gainC, generalComp, isJoined);
+        let ccC = cellCenterPos(uvC, cellOffset, 0.0);
+        let texC = textureSampleLevel(image, imageSampler, gridToImageUV(ccC, cosC, sinC, shiftC, pad), 0.0);
+        outMask.x += colorMask(uvC, ccC, getCyan(texC), insideImageBox * texC.a, u.floodC, u.gainC, generalComp, isJoined);
 
-      let ccM = cellCenterPos(uvM, cellOffset, 1.0);
-      let texM = textureSampleLevel(image, imageSampler, gridToImageUV(ccM, cosM, sinM, shiftM, pad), 0.0);
-      outMask.y += colorMask(uvM, ccM, getMagenta(texM), insideImageBox * texM.a, u.floodM, u.gainM, generalComp, isJoined);
+        let ccM = cellCenterPos(uvM, cellOffset, 1.0);
+        let texM = textureSampleLevel(image, imageSampler, gridToImageUV(ccM, cosM, sinM, shiftM, pad), 0.0);
+        outMask.y += colorMask(uvM, ccM, getMagenta(texM), insideImageBox * texM.a, u.floodM, u.gainM, generalComp, isJoined);
 
-      let ccY = cellCenterPos(uvY, cellOffset, 2.0);
-      let texY = textureSampleLevel(image, imageSampler, gridToImageUV(ccY, cosY, sinY, shiftY, pad), 0.0);
-      outMask.z += colorMask(uvY, ccY, getYellow(texY), insideImageBox * texY.a, u.floodY, u.gainY, generalComp, isJoined);
+        let ccY = cellCenterPos(uvY, cellOffset, 2.0);
+        let texY = textureSampleLevel(image, imageSampler, gridToImageUV(ccY, cosY, sinY, shiftY, pad), 0.0);
+        outMask.z += colorMask(uvY, ccY, getYellow(texY), insideImageBox * texY.a, u.floodY, u.gainY, generalComp, isJoined);
 
-      let ccK = cellCenterPos(uvK, cellOffset, 3.0);
-      let texK = textureSampleLevel(image, imageSampler, gridToImageUV(ccK, cosK, sinK, shiftK, pad), 0.0);
-      outMask.w += colorMask(uvK, ccK, getBlack(texK), insideImageBox * texK.a, u.floodK, u.gainK, generalComp, isJoined);
+        let ccK = cellCenterPos(uvK, cellOffset, 3.0);
+        let texK = textureSampleLevel(image, imageSampler, gridToImageUV(ccK, cosK, sinK, shiftK, pad), 0.0);
+        outMask.w += colorMask(uvK, ccK, getBlack(texK), insideImageBox * texK.a, u.floodK, u.gainK, generalComp, isJoined);
+      }
+    }
+  } else {
+    // sharp: sample color once per pixel rather than per cell center.
+    let tex = textureSampleLevel(image, imageSampler, applyCover(uv), 0.0);
+    let alpha = insideImageBox * tex.a;
+    let cRad = getCyan(tex);
+    let mRad = getMagenta(tex);
+    let yRad = getYellow(tex);
+    let kRad = getBlack(tex);
+    for (var dy: i32 = -2; dy <= 2; dy++) {
+      for (var dx: i32 = -2; dx <= 2; dx++) {
+        if (abs(dx) > w || abs(dy) > w) { continue; }
+        let cellOffset = vec2f(f32(dx), f32(dy));
+        outMask.x += colorMask(uvC, cellCenterPos(uvC, cellOffset, 0.0), cRad, alpha, u.floodC, u.gainC, generalComp, isJoined);
+        outMask.y += colorMask(uvM, cellCenterPos(uvM, cellOffset, 1.0), mRad, alpha, u.floodM, u.gainM, generalComp, isJoined);
+        outMask.z += colorMask(uvY, cellCenterPos(uvY, cellOffset, 2.0), yRad, alpha, u.floodY, u.gainY, generalComp, isJoined);
+        outMask.w += colorMask(uvK, cellCenterPos(uvK, cellOffset, 3.0), kRad, alpha, u.floodK, u.gainK, generalComp, isJoined);
+      }
     }
   }
 

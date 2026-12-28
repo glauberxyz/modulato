@@ -37,6 +37,7 @@ async function relay(data) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(data),
+    signal: AbortSignal.timeout(5000),
   }).catch(() => null)
   if (!res?.ok)
     throw new Error(
@@ -132,7 +133,8 @@ server.registerTool(
       changes: z.array(
         z.object({
           path: z
-            .array(z.string())
+            .array(z.string().min(1))
+            .min(1)
             .describe(
               'e.g. ["intro","headline","duration"], ["styles","headline","size"], or ["scale","display","min"] for one end of a fluid step',
             ),
@@ -141,7 +143,12 @@ server.registerTool(
       ),
     },
   },
-  run(({ file, changes }) => ({ ok: true, applied: writeTokens(root, file, changes) })),
+  run(({ file, changes }) => {
+    const applied = writeTokens(root, file, changes)
+    if (changes.length > 0 && applied.length === 0)
+      throw new Error('no token changes were applied (invalid path, unsafe key, or non-object intermediate)')
+    return { ok: true, applied }
+  }),
 )
 
 server.registerTool(

@@ -14,15 +14,32 @@ export function localJson({ dir = 'content' } = {}) {
   return {
     name: 'local-json',
     async pull({ root }) {
-      const base = path.resolve(root, dir)
-      if (!fs.existsSync(base))
+      const normRoot = path.resolve(root)
+      const base = path.resolve(normRoot, dir)
+      if (base !== normRoot && !base.startsWith(normRoot + path.sep))
+        throw new Error(`content directory escapes project root: ${dir}`)
+      if (!fs.existsSync(base) || !fs.statSync(base).isDirectory())
         throw new Error(`content directory not found: ${dir}/ (looked in ${base})`)
+      const realRoot = fs.realpathSync(normRoot)
+      const realBase = fs.realpathSync(base)
+      if (realBase !== realRoot && !realBase.startsWith(realRoot + path.sep))
+        throw new Error(`content directory escapes project root: ${dir}`)
+
       const snapshot = Object.create(null)
-      for (const file of fs.readdirSync(base).sort()) {
-        if (!file.endsWith('.json')) continue
+      const entries = fs
+        .readdirSync(realBase, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name))
+      for (const entry of entries) {
+        const file = entry.name
+        if (file.startsWith('.') || !file.endsWith('.json')) continue
+        if (entry.isSymbolicLink() || !entry.isFile()) continue
+        const full = path.join(realBase, file)
+        const realFile = fs.realpathSync(full)
+        if (!realFile.startsWith(realBase + path.sep)) continue
         const key = file.slice(0, -5)
+        if (!key) continue
         try {
-          snapshot[key] = JSON.parse(fs.readFileSync(path.join(base, file), 'utf8'))
+          snapshot[key] = JSON.parse(fs.readFileSync(realFile, 'utf8'))
         } catch (error) {
           throw new Error(`invalid JSON in ${dir}/${file}: ${error.message}`)
         }

@@ -21,18 +21,35 @@ export function Img({ src, alt, ratio, eager, style, ...rest }: ImgProps) {
     const img = ref.current
     // Already decoded (cache hit before hydration) — nothing to fade.
     if (!img || img.complete) return undefined
+    const prevOpacity = img.style.opacity
+    const prevTransition = img.style.transition
     img.style.opacity = '0'
+    let anim: Animation | null = null
+    const restore = () => {
+      img.style.opacity = prevOpacity
+      img.style.transition = prevTransition
+    }
     const reveal = () => {
-      img.style.transition = 'opacity 0.6s ease'
-      img.style.opacity = '1'
+      img.style.opacity = prevOpacity
+      if (typeof img.animate === 'function') {
+        anim = img.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: 600,
+          easing: 'ease',
+        })
+      } else {
+        img.style.transition = 'opacity 0.6s ease'
+        img.style.opacity = '1'
+        img.addEventListener('transitionend', restore, { once: true })
+      }
     }
     img.addEventListener('load', reveal, { once: true })
     img.addEventListener('error', reveal, { once: true })
     return () => {
       img.removeEventListener('load', reveal)
       img.removeEventListener('error', reveal)
-      img.style.opacity = ''
-      img.style.transition = ''
+      img.removeEventListener('transitionend', restore)
+      anim?.cancel()
+      restore()
     }
   }, [src])
 

@@ -142,8 +142,8 @@ export interface Pass {
    * Nested objects are skipped.
    */
   set(values: Readonly<Record<string, unknown>>): Pass
-  /** Bind a texture or target to a sampler. A `u_` prefix is optional. */
-  texture(name: string, texture: Texture): Pass
+  /** Bind a texture or target to a sampler (or `null` to unbind). A `u_` prefix is optional. */
+  texture(name: string, texture: Texture | null): Pass
   /**
    * Draw into the target, or the canvas. With no `rect` and no blending it
    * replaces the whole target; with either, it paints over what is there.
@@ -151,6 +151,8 @@ export interface Pass {
    * set just before it.
    */
   draw(options?: DrawOptions): void
+  /** Whether a runnable shader pipeline is compiled and ready to draw. */
+  readonly ready: boolean
   /** The current compile or validation error, or `null`. */
   readonly error: string | null
   dispose(): void

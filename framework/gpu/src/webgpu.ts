@@ -185,6 +185,8 @@ interface GPUTarget extends Target, GPUTex {
   allocate(): void
 }
 
+const activeWebGpuCanvas = new WeakMap<HTMLCanvasElement, object>()
+
 export async function createWebGPU(
   canvas: HTMLCanvasElement,
   alpha: boolean,
@@ -196,6 +198,8 @@ export async function createWebGPU(
   const context = canvas.getContext('webgpu') as unknown as GPUCanvasContextLike | null
   if (!context) return null
   const format = nav.getPreferredCanvasFormat()
+  const owner = {}
+  activeWebGpuCanvas.set(canvas, owner)
   context.configure({ device, format, alphaMode: alpha ? 'premultiplied' : 'opaque' })
 
   const vertexModule = device.createShaderModule({ code: VERTEX })
@@ -206,7 +210,10 @@ export async function createWebGPU(
   const targets = new Set<GPUTarget>()
   const passes = new Set<{ info(): PassInfo; dispose(): void }>()
   let surfaceDisposed = false
-  const lost = device.lost.then(() => undefined)
+  let dead = false
+  const lost = device.lost.then(() => {
+    dead = true
+  })
 
   const samplerCache = new Map<string, GPUHandle>()
   function samplerFor(options: TextureOptions, mipmaps: boolean): GPUHandle {
@@ -286,13 +293,19 @@ export async function createWebGPU(
         return height
       },
       view() {
-        return handle!.createView()
+        if (!handle) {
+          blank ??= texture({ width: 1, height: 1, data: new Uint8Array(4) })
+          return blank.view()
+        }
+        return handle.createView()
       },
       sampler() {
         return samplerFor(options, levels > 1)
       },
       update(next) {
+        if (dead) return
         const size = sourceSize(next)
+        if (size.width <= 0 || size.height <= 0) return
         if (!handle || size.width !== width || size.height !== height) {
           handle?.destroy?.()
           width = Math.max(1, size.width)
@@ -506,22 +519,25 @@ export async function createWebGPU(
     } else compiled = first
 
     function recompile() {
+      if (disposed || dead) return
       compiling = true
       compiledAt = fragment.version
       void compile(fragment, !!into, blend).then((next) => {
         compiling = false
         if (typeof next === 'string') {
-          if (disposed) return
+          if (disposed || dead) return
           error = next
           console.error(`[modulato/gpu] ${next}`)
+          if (fragment.version !== compiledAt) recompile()
           return
         }
-        if (disposed) return release(next)
+        if (disposed || dead) return release(next)
         if (compiled) release(compiled)
         compiled = next
         error = null
         // The page may only draw when its inputs change; this is a change.
         surface.dirty = true
+        if (fragment.version !== compiledAt) recompile()
       })
     }
 
@@ -536,13 +552,18 @@ export async function createWebGPU(
         return self
       },
       texture(name, tex) {
-        bound.set(name, tex as GPUTex)
+        if (tex === null) bound.delete(name)
+        else bound.set(name, tex as GPUTex)
         return self
+      },
+      get ready() {
+        return compiled !== null
       },
       get error() {
         return error
       },
       draw(drawOptions = {}) {
+        if (disposed || dead) return
         if (surface.resize()) for (const t of targets) t.allocate()
         if (fragment.version !== compiledAt && !compiling) recompile()
         if (!compiled) return
@@ -659,6 +680,7 @@ export async function createWebGPU(
     texture,
     target,
     clear() {
+      if (dead) return
       const encoder = device!.createCommandEncoder()
       encoder
         .beginRenderPass({
@@ -675,18 +697,25 @@ export async function createWebGPU(
       device!.queue.submit([encoder.finish()])
     },
     resized() {
+      if (dead) return
       for (const t of targets) t.allocate()
     },
     describe() {
       return [...passes].map((p) => p.info())
     },
     dispose() {
+      if (surfaceDisposed) return
       surfaceDisposed = true
+      dead = true
       for (const p of [...passes]) p.dispose()
       for (const t of [...textures]) t.dispose()
       for (const t of [...targets]) t.dispose()
       blank = null
-      context!.unconfigure()
+      // Only unconfigure if a newer surface hasn't already taken over this canvas.
+      if (activeWebGpuCanvas.get(canvas) === owner) {
+        activeWebGpuCanvas.delete(canvas)
+        context!.unconfigure()
+      }
     },
   }
 }

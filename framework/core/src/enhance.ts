@@ -49,7 +49,14 @@ export function applyEnhancers(
 ): () => void {
   const cleanups: Array<() => void> = []
   for (const def of defs) {
-    pageEl.querySelectorAll<HTMLElement>(def.selector).forEach((element) => {
+    let nodes: NodeListOf<HTMLElement>
+    try {
+      nodes = pageEl.querySelectorAll<HTMLElement>(def.selector)
+    } catch (error) {
+      console.error(`[modulato] invalid enhancer selector "${def.selector}"`, error)
+      continue
+    }
+    nodes.forEach((element) => {
       try {
         const cleanup = def.setup({
           element,

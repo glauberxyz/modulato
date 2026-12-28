@@ -58,17 +58,20 @@ if (check) {
     console.log('template deps in sync')
     process.exit(0)
   }
+  const detail = stale.length
+    ? stale.map((line) => `    ${line}`).join('\n')
+    : '    formatting differs from canonical 2-space JSON'
   console.error(
     `✖ framework/create/templates/default/package.json is out of date:\n` +
-      stale.map((line) => `    ${line}`).join('\n') +
-      `\n  Run: node scripts/sync-template-deps.mjs`,
+      `${detail}\n  Run: node scripts/sync-template-deps.mjs`,
   )
   process.exit(1)
 }
 
-if (next === source) {
+if (next === normalizedSource) {
   console.log('template deps already in sync')
 } else {
   fs.writeFileSync(TEMPLATE, next)
-  console.log(`updated template deps:\n${stale.map((line) => `  ${line}`).join('\n')}`)
+  const detail = stale.length ? stale.map((line) => `  ${line}`).join('\n') : '  formatting normalized'
+  console.log(`updated template deps:\n${detail}`)
 }

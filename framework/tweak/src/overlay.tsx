@@ -891,6 +891,21 @@ function ColorRow({
  */
 function ColorsCard({ handle }: { handle: ModulatoDevHandle }) {
   const [status, setStatus] = useState('')
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashStatus = useCallback((msg: string, ms: number) => {
+    if (statusTimer.current) clearTimeout(statusTimer.current)
+    setStatus(msg)
+    statusTimer.current = setTimeout(() => {
+      statusTimer.current = null
+      setStatus('')
+    }, ms)
+  }, [])
+  useEffect(
+    () => () => {
+      if (statusTimer.current) clearTimeout(statusTimer.current)
+    },
+    [],
+  )
   // Rows added with + but not yet named. They live here, not in the registry,
   // until they have a name — a token keyed '' would be written to the file.
   const [drafts, setDrafts] = useState<Array<{ id: number; value: string }>>([])
@@ -909,20 +924,29 @@ function ColorsCard({ handle }: { handle: ModulatoDevHandle }) {
   const save = async () => {
     const changes = handle.colors?.dirty(colorFile(handle)) ?? []
     if (!handle.colors || !changes.length) return
+    if (statusTimer.current) clearTimeout(statusTimer.current)
     setStatus('saving…')
     try {
       await saveTokens(colorFile(handle), changes)
       handle.colors.markSaved(colorFile(handle))
-      setStatus(`saved ${colorFile(handle)}`)
+      flashStatus(`saved ${colorFile(handle)}`, 3000)
     } catch (error) {
-      setStatus(`save failed: ${error instanceof Error ? error.message : String(error)}`)
+      flashStatus(`save failed: ${error instanceof Error ? error.message : String(error)}`, 3000)
     }
-    setTimeout(() => setStatus(''), 3000)
   }
 
   const rename = async (from: string, to: string) => {
+    if (statusTimer.current) clearTimeout(statusTimer.current)
     setStatus(`renaming --${from}…`)
     try {
+      // Persist any unsaved edits/additions to color.ts first so HMR from
+      // rename-color never discards pending value edits and newly promoted
+      // colors exist on disk before renaming.
+      const pending = handle.colors?.dirty(colorFile(handle)) ?? []
+      if (handle.colors && pending.length) {
+        await saveTokens(colorFile(handle), pending)
+        handle.colors.markSaved(colorFile(handle))
+      }
       const res = await fetch('/__modulato/rename-color', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -938,15 +962,15 @@ function ColorsCard({ handle }: { handle: ModulatoDevHandle }) {
       // Say what it touched. A rename that quietly reports success is exactly
       // the thing that makes a project-wide rewrite feel unsafe.
       const n = body.renamed ?? 0
-      setStatus(
+      flashStatus(
         n
           ? `--${from} → --${to} · ${n} reference${n === 1 ? '' : 's'} in ${body.files?.length} file${body.files?.length === 1 ? '' : 's'}`
           : `--${from} → --${to} · no references found`,
+        5000,
       )
     } catch (error) {
-      setStatus(`rename failed: ${error instanceof Error ? error.message : String(error)}`)
+      flashStatus(`rename failed: ${error instanceof Error ? error.message : String(error)}`, 5000)
     }
-    setTimeout(() => setStatus(''), 5000)
   }
 
   if (!handle.colors || !leaves.length) {
@@ -989,6 +1013,10 @@ function ColorsCard({ handle }: { handle: ModulatoDevHandle }) {
           // Naming a draft is what promotes it into the token file — up to
           // then it is a row on screen and nothing else.
           onRename={(to) => {
+            if (leaves.some((l) => l.path[l.path.length - 1] === to)) {
+              flashStatus(`--${to} already exists`, 3000)
+              return
+            }
             handle.colors?.set(colorFile(handle), [to], d.value)
             setDrafts((list) => list.filter((x) => x.id !== d.id))
           }}
@@ -1045,6 +1073,15 @@ function Overlay() {
   const [filterFocus, setFilterFocus] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [status, setStatus] = useState('')
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashStatus = useCallback((msg: string, ms = 2500) => {
+    if (statusTimer.current) clearTimeout(statusTimer.current)
+    setStatus(msg)
+    statusTimer.current = setTimeout(() => {
+      statusTimer.current = null
+      setStatus('')
+    }, ms)
+  }, [])
   const [forcedBp, setForcedBp] = useState<string | null>(null)
   const [forcedReduced, setForcedReduced] = useState(false)
   const typing = useTypeMode()
@@ -1080,11 +1117,30 @@ function Overlay() {
     () => handle?.speed ?? 1,
   )
 
+  const currentRoute = useSyncExternalStore(
+    useCallback((cb: () => void) => {
+      window.addEventListener('modulato:route', cb)
+      window.addEventListener('popstate', cb)
+      return () => {
+        window.removeEventListener('modulato:route', cb)
+        window.removeEventListener('popstate', cb)
+      }
+    }, []),
+    () => handle?.route ?? null,
+  )
+
   const replayTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const queueReplay = useCallback(() => {
     if (replayTimer.current) clearTimeout(replayTimer.current)
     replayTimer.current = setTimeout(() => handle?.replayMotions(), 150)
   }, [handle])
+  useEffect(
+    () => () => {
+      if (replayTimer.current) clearTimeout(replayTimer.current)
+      if (statusTimer.current) clearTimeout(statusTimer.current)
+    },
+    [],
+  )
 
   // Loop mode: replay one target back-to-back. Which target is whichever
   // Replay button you press while Loop is on — pressing Shell with Loop on
@@ -1171,7 +1227,7 @@ function Overlay() {
   // route. A dirty file always shows (a pending save must never be hidden),
   // and "show all" reveals the rest without navigating there.
   const inScope = (file: string) =>
-    relevantToRoute(file, handle.route) || handle.tokens.dirty(file).length > 0
+    relevantToRoute(file, currentRoute) || handle.tokens.dirty(file).length > 0
   const files = showAll ? allFiles : allFiles.filter((f) => inScope(f.file))
   const hiddenCount = allFiles.length - allFiles.filter((f) => inScope(f.file)).length
 
@@ -1184,29 +1240,29 @@ function Overlay() {
   const save = async (file: string) => {
     const changes = handle.tokens.dirty(file)
     if (!changes.length) return
+    if (statusTimer.current) clearTimeout(statusTimer.current)
     setStatus('saving…')
     try {
       await saveTokens(file, changes)
       handle.tokens.markSaved(file)
-      setStatus(`saved ${file}`)
+      flashStatus(`saved ${file}`, 2500)
     } catch (error) {
-      setStatus(`save failed: ${String(error)}`)
+      flashStatus(`save failed: ${String(error)}`, 2500)
     }
-    setTimeout(() => setStatus(''), 2500)
   }
 
   const saveType = async () => {
     const changes = handle.type?.dirty(typeFile(handle)) ?? []
     if (!handle.type || !changes.length) return
+    if (statusTimer.current) clearTimeout(statusTimer.current)
     setStatus('saving…')
     try {
       await saveTokens(typeFile(handle), changes)
       handle.type.markSaved(typeFile(handle))
-      setStatus(`saved ${typeFile(handle)}`)
+      flashStatus(`saved ${typeFile(handle)}`, 2500)
     } catch (error) {
-      setStatus(`save failed: ${String(error)}`)
+      flashStatus(`save failed: ${String(error)}`, 2500)
     }
-    setTimeout(() => setStatus(''), 2500)
   }
 
   // Type Mode is reachable without the panel: it is a MODE you enter to look at
@@ -1625,17 +1681,7 @@ function Overlay() {
               const typeDirty = new Set(
                 handle.type.dirty(typeFile(handle)).map((l) => l.path.join('.')),
               )
-              const query = filter.trim().toLowerCase()
-              const groups = groupLeaves(leaves, overrideKeys, blockOrder).filter((g) =>
-                g.blocks.some((b) =>
-                  b.leaves.some(
-                    (l) =>
-                      !query ||
-                      rowMatches(query, g.path, l) ||
-                      typeDirty.has(l.path.join('.')),
-                  ),
-                ),
-              )
+              const groups = groupLeaves(leaves, overrideKeys, blockOrder)
               return (
                 // No heading and no toggle: the tab above already says
                 // Typography, and the Aa button beside the launcher already
@@ -1648,7 +1694,7 @@ function Overlay() {
                         key={group.path.join('.') || '(root)'}
                         group={group}
                         dirtySet={typeDirty}
-                        query={query}
+                        query=""
                         groupHit={false}
                         declared={[]}
                         optionsFor={typeOptions}

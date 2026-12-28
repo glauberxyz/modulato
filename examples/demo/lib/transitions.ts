@@ -302,6 +302,16 @@ export async function wordFlight(
       from.element.querySelector<HTMLElement>('.entry__abstract'))
     : null
 
+  if (!t.duration || !words.length) {
+    // Reduced motion, or nothing matched: just swap BEFORE hiding any
+    // incoming elements, so an early return never leaves them stuck at 0.
+    await from.element.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: t.duration || 1,
+      fill: 'forwards',
+    }).finished.catch(() => {})
+    return
+  }
+
   // What the arriving page holds back until the title has landed. Going in
   // that is the chapter's lede, which answers the title and must not precede
   // it. Coming back it is the whole index EXCEPT the title being flown to —
@@ -313,26 +323,24 @@ export async function wordFlight(
   // a still-transparent parent would appear faint and then brighten.
   const landingEntry = words[0]?.to.closest<HTMLElement>('.entry') ?? null
   const held: HTMLElement[] = []
-  if (t.duration) {
-    if (entering) {
-      const lede = to.element.querySelector<HTMLElement>('.chapter__lede')
-      if (lede) held.push(lede)
-    } else {
-      held.push(
-        ...to.element.querySelectorAll<HTMLElement>(
-          '.home__hero, .home__contents, .home__foot',
-        ),
-        ...[...to.element.querySelectorAll<HTMLElement>('.entry')].filter(
-          (e) => e !== landingEntry,
-        ),
-        ...(landingEntry
-          ? landingEntry.querySelectorAll<HTMLElement>('.entry__abstract, .entry__arrow')
-          : []),
-      )
-      // The landing entry stays, so its rule would too — one lone hairline
-      // under a title flying over an otherwise empty page.
-      if (landingEntry) landingEntry.style.borderBottomColor = 'transparent'
-    }
+  if (entering) {
+    const lede = to.element.querySelector<HTMLElement>('.chapter__lede')
+    if (lede) held.push(lede)
+  } else {
+    held.push(
+      ...to.element.querySelectorAll<HTMLElement>(
+        '.home__hero, .home__contents, .home__foot',
+      ),
+      ...[...to.element.querySelectorAll<HTMLElement>('.entry')].filter(
+        (e) => e !== landingEntry,
+      ),
+      ...(landingEntry
+        ? landingEntry.querySelectorAll<HTMLElement>('.entry__abstract, .entry__arrow')
+        : []),
+    )
+    // The landing entry stays, so its rule would too — one lone hairline
+    // under a title flying over an otherwise empty page.
+    if (landingEntry) landingEntry.style.borderBottomColor = 'transparent'
   }
   // Document order, so the stagger reads down the page rather than in the
   // order the selectors happened to run.
@@ -342,17 +350,6 @@ export async function wordFlight(
   // Synchronously, before the reveal frame paints — the same discipline as
   // hiding the words themselves.
   for (const el of held) el.style.opacity = '0'
-
-  if (!t.duration || !words.length) {
-    // Reduced motion, or nothing matched: just swap. The OUTGOING page is
-    // the one to animate — the incoming sits under it, so fading it up
-    // reveals nothing while the old page is still opaque on top.
-    await from.element.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration: t.duration || 1,
-      fill: 'forwards',
-    }).finished.catch(() => {})
-    return
-  }
 
   // Everything from here holds part of the ARRIVING page hidden, so it must
   // hand it back however this ends: a throw between the hiding above and the

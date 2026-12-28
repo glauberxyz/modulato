@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Action } from 'modulato'
 import { createCookies, type CookieJar } from './cookies'
-import { nodeRequest, requestUrl } from './node'
+import { nodeRequest, requestUrl, safeRequestTarget } from './node'
 
 export interface ActionEntry {
   id: string
@@ -145,9 +145,9 @@ export async function nodeAction({
 }): Promise<void> {
   const wantsJson = (req.headers.accept ?? '').includes('application/json')
   // CSRF: an action runs with the visitor's cookies, so another origin (other
-  // site, sibling subdomain, or different port) must not be able to auto-submit
+  // site, sibling subdomain, scheme, or port) must not be able to auto-submit
   // a form at it. `Sec-Fetch-Site` is set by modern browsers and can't be
-  // forged by page script; when absent, fall back to checking `Origin` if sent.
+  // forged by page script; when absent, verify same-origin `Origin` or `Referer`.
   const fetchSite = req.headers['sec-fetch-site']
   if (fetchSite !== undefined) {
     if (fetchSite !== 'same-origin' && fetchSite !== 'none')
@@ -156,19 +156,35 @@ export async function nodeAction({
     try {
       const originHeader = new URL(req.headers.origin)
       const expected = new URL(requestUrl(req))
-      if (originHeader.host !== expected.host)
+      if (
+        (originHeader.protocol !== 'http:' && originHeader.protocol !== 'https:') ||
+        originHeader.origin !== expected.origin
+      )
         return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
     } catch {
       return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
     }
+  } else if (req.headers.referer !== undefined) {
+    try {
+      const refHeader = new URL(req.headers.referer)
+      const expected = new URL(requestUrl(req))
+      if (
+        (refHeader.protocol !== 'http:' && refHeader.protocol !== 'https:') ||
+        refHeader.origin !== expected.origin
+      )
+        return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
+    } catch {
+      return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
+    }
+  } else {
+    return respondJson(res, 403, { ok: false, error: 'cross-site action refused' })
   }
-  const rawUrl = req.url ?? '/'
-  const safeUrl = /^[/\\]{2,}/.test(rawUrl)
-    ? `/${rawUrl.replace(/^[/\\]+/, '')}`
-    : rawUrl.startsWith('/')
-      ? rawUrl
-      : `/${rawUrl}`
-  const pathname = new URL(safeUrl, 'http://modulato.internal').pathname
+  let pathname: string
+  try {
+    pathname = new URL(safeRequestTarget(req.url), 'http://modulato.internal').pathname
+  } catch {
+    return respondJson(res, 400, { ok: false, error: 'malformed action url' })
+  }
   let id: string
   try {
     id = decodeURIComponent(pathname.slice(ACTION_PREFIX.length))
@@ -199,11 +215,19 @@ export async function nodeAction({
   try {
     body = await readBody(req, MAX_BODY_BYTES)
   } catch (error) {
-    if (error instanceof PayloadTooLargeError)
+    if (error instanceof PayloadTooLargeError) {
+      res.setHeader('connection', 'close')
+      res.once('finish', () => req.destroy())
       return respondJson(res, 413, { ok: false, error: 'request body too large' })
+    }
     return respondJson(res, 400, { ok: false, error: 'could not read request body' })
   }
-  const request = nodeRequest(req, body)
+  let request: Request
+  try {
+    request = nodeRequest(req, body)
+  } catch {
+    return respondJson(res, 400, { ok: false, error: 'invalid request' })
+  }
   let form: FormData
   try {
     form = await request.clone().formData()

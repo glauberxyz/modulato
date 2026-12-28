@@ -92,6 +92,8 @@ export function createWebGL2(
   const textures = new Set<GLTexture>()
   const targets = new Set<GLTarget>()
   const passes = new Set<{ info(): PassInfo; dispose(): void }>()
+  let dead = false
+  let disposed = false
 
   const SIZES: Record<number, number> = {
     [gl.FLOAT]: 1, [gl.FLOAT_VEC2]: 2, [gl.FLOAT_VEC3]: 3, [gl.FLOAT_VEC4]: 4,
@@ -105,10 +107,12 @@ export function createWebGL2(
   const SAMPLERS = new Set<number>([gl.SAMPLER_2D])
 
   function compile(fragment: Shader, vertex: Shader | null): Program | string {
+    if (dead || gl.isContextLost()) return `${fragment.id ?? 'GLSL'}: WebGL2 context lost`
     const vertexCode =
       vertex?.code ?? (/^\s*#version\s+300\s+es/.test(fragment.code) ? VERTEX_300 : VERTEX_100)
     const build = (type: number, code: string) => {
-      const shader = gl.createShader(type)!
+      const shader = gl.createShader(type)
+      if (!shader) return 'could not create shader (context lost)'
       gl.shaderSource(shader, code)
       gl.compileShader(shader)
       if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader
@@ -126,7 +130,12 @@ export function createWebGL2(
       const file = typeof fs === 'string' ? (fragment.id ?? 'GLSL') : (vertex?.id ?? 'vertex')
       return `${file}: ${log}`
     }
-    const program = gl.createProgram()!
+    const program = gl.createProgram()
+    if (!program) {
+      gl.deleteShader(vs)
+      gl.deleteShader(fs)
+      return `${fragment.id ?? 'GLSL'}: could not create program (context lost)`
+    }
     gl.attachShader(program, vs)
     gl.attachShader(program, fs)
     gl.bindAttribLocation(program, 0, 'a_position')
@@ -216,9 +225,11 @@ export function createWebGL2(
         return height
       },
       update(next) {
+        if (dead || !handle || gl.isContextLost()) return
         const size = sourceSize(next)
+        if (size.width <= 0 || size.height <= 0) return
         gl.bindTexture(gl.TEXTURE_2D, handle)
-        const same = size.width === width && size.height === height
+        const same = width > 0 && height > 0 && size.width === width && size.height === height
         if (isData(next)) {
           if (same)
             gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size.width, size.height, gl.RGBA, gl.UNSIGNED_BYTE, next.data)
@@ -276,6 +287,7 @@ export function createWebGL2(
         return height
       },
       allocate() {
+        if (dead || !handle || !framebuffer || gl.isContextLost()) return
         const w = Math.max(1, Math.round(surface.width * scale))
         const h = Math.max(1, Math.round(surface.height * scale))
         if (w === width && h === height) return
@@ -305,7 +317,10 @@ export function createWebGL2(
   let blank: GLTexture | null = null
   let onContextLost: (() => void) | null = null
   const lost = new Promise<void>((resolve) => {
-    onContextLost = () => resolve()
+    onContextLost = () => {
+      dead = true
+      resolve()
+    }
     canvas.addEventListener('webglcontextlost', onContextLost, { once: true })
   })
 
@@ -330,13 +345,18 @@ export function createWebGL2(
         return self
       },
       texture(name, tex) {
-        bound.set(name, tex as GLTexture)
+        if (tex === null) bound.delete(name)
+        else bound.set(name, tex as GLTexture)
         return self
+      },
+      get ready() {
+        return prog !== null
       },
       get error() {
         return error
       },
       draw(drawOptions = {}) {
+        if (dead || gl.isContextLost()) return
         if (surface.resize()) for (const t of targets) t.allocate()
         // Hot reload: the shader object is the one the import handed us, and
         // dev re-evaluation bumps its version in place. Swap only on success —
@@ -444,18 +464,23 @@ export function createWebGL2(
     texture,
     target,
     clear() {
+      if (dead || gl.isContextLost()) return
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
       gl.viewport(0, 0, surface.width, surface.height)
       gl.clearColor(0, 0, 0, 0)
       gl.clear(gl.COLOR_BUFFER_BIT)
     },
     resized() {
+      if (dead || gl.isContextLost()) return
       for (const t of targets) t.allocate()
     },
     describe() {
       return [...passes].map((p) => p.info())
     },
     dispose() {
+      if (disposed) return
+      disposed = true
+      dead = true
       if (onContextLost) {
         canvas.removeEventListener('webglcontextlost', onContextLost)
         onContextLost = null

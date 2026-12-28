@@ -123,6 +123,8 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const isFluid = (value: unknown): value is FluidValue =>
   isPlainObject(value) && typeof value.min === 'number' && typeof value.max === 'number'
 
+const safeKey = (key: string) => key.replace(/[^a-zA-Z0-9_-]/g, '-')
+
 /** The fields of a style, in the order a typographer reads them. */
 const FIELDS: Array<keyof TypeStyle & string> = [
   'font',
@@ -172,7 +174,9 @@ function fluidText(value: FluidValue, spec: TypographySpec): string {
 function sizeRank(style: TypeStyle, spec: TypographySpec): number {
   const raw = style.size
   const value =
-    typeof raw === 'string' && spec.scale && raw in spec.scale ? spec.scale[raw] : raw
+    typeof raw === 'string' && spec.scale && Object.hasOwn(spec.scale, raw)
+      ? spec.scale[raw]
+      : raw
   if (typeof value === 'number') return value
   if (isFluid(value)) return value.max
   return 0
@@ -257,14 +261,15 @@ export function TypeStyles({ spec }: { spec: TypographySpec }) {
           // A size naming a scale step resolves to it; a fluid one is worth
           // printing in full because the clamp() is the output and the sheet
           // should print the decision.
+          const key = safeKey(name)
           const rawSize = style.size
           const step =
-            typeof rawSize === 'string' && spec.scale && rawSize in spec.scale
+            typeof rawSize === 'string' && spec.scale && Object.hasOwn(spec.scale, rawSize)
               ? spec.scale[rawSize]
               : rawSize
           const fluid = isFluid(step) ? fluidText(step, spec) : null
           const blocks = Object.entries(style).filter(
-            ([key, value]) => !FIELDS.includes(key as keyof TypeStyle & string) && isPlainObject(value) && !isFluid(value),
+            ([k, value]) => !FIELDS.includes(k as keyof TypeStyle & string) && isPlainObject(value) && !isFluid(value),
           ) as Array<[string, TypeStyle]>
 
           return (
@@ -281,7 +286,7 @@ export function TypeStyles({ spec }: { spec: TypographySpec }) {
                       that declares no size has no such variable, so that one
                       falls back to the class. */}
                   <span className="mdl-guide__dim">
-                    {style.size === undefined ? `.type-${name}` : `--type-${name}-size`}
+                    {style.size === undefined ? `.type-${key}` : `--type-${key}-size`}
                   </span>
                 </h3>
                 <dl className="mdl-guide__facts">
@@ -326,7 +331,7 @@ export function TypeStyles({ spec }: { spec: TypographySpec }) {
               <div className={stage}>
                 {/* The class Modulato generates for the style — the specimen
                     is the real thing, not a copy of it. */}
-                <p className={`type-${name} mdl-guide__sample`} data-mdl-specimen={name}>
+                <p className={`type-${key} mdl-guide__sample`} data-mdl-specimen={name}>
                   {SPECIMEN}
                 </p>
               </div>
@@ -436,10 +441,11 @@ export function Breakpoints({ breakpoints }: { breakpoints?: Record<string, stri
   // Read after mount: the server renders with the defaults, and the client
   // learns the configured map at boot — so the SSR HTML must not print a set
   // hydration would then have to correct.
-  const [map, setMap] = useState<Record<string, string> | null>(breakpoints ?? null)
+  const [storeMap, setStoreMap] = useState<Record<string, string> | null>(null)
   useEffect(() => {
-    if (!breakpoints) setMap(viewportStore.breakpoints())
+    if (!breakpoints) setStoreMap(viewportStore.breakpoints())
   }, [breakpoints])
+  const map = breakpoints ?? storeMap
   if (!map) return null
   return (
     <Section
@@ -483,12 +489,23 @@ export function Styleguide({
   children,
 }: StyleguideProps) {
   // Sections announce themselves on mount, so a project's own <Section>s show
-  // up in the nav beside the built-in ones. Mount order is document order.
+  // up in the nav beside the built-in ones. Eases and Breakpoints populate
+  // after mount, so sort by DOM position rather than mount order.
   const [sections, setSections] = useState<SectionEntry[]>([])
   const guide = useMemo<GuideContextValue>(
     () => ({
       register(entry) {
-        setSections((list) => (list.some((s) => s.id === entry.id) ? list : [...list, entry]))
+        setSections((list) => {
+          if (list.some((s) => s.id === entry.id)) return list
+          const next = [...list, entry]
+          next.sort((a, b) => {
+            const elA = document.getElementById(`mdl-${a.id}`)
+            const elB = document.getElementById(`mdl-${b.id}`)
+            if (!elA || !elB || elA === elB) return 0
+            return elA.compareDocumentPosition(elB) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+          })
+          return next
+        })
         return () => setSections((list) => list.filter((s) => s.id !== entry.id))
       },
     }),

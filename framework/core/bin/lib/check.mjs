@@ -77,13 +77,80 @@ function stripComments(source) {
   return out
 }
 
+/** Strip comments from CSS/SCSS while preserving `url(...)` (e.g. `https://`). */
+function stripCssComments(source, isScss) {
+  let out = ''
+  let i = 0
+  while (i < source.length) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (ch === '/' && next === '*') {
+      i += 2
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') out += '\n'
+        i += 1
+      }
+      i += 2
+    } else if (isScss && ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i += 1
+    } else if (ch === "'" || ch === '"') {
+      const quote = ch
+      out += ch
+      i += 1
+      while (i < source.length && source[i] !== quote) {
+        if (source[i] === '\\') {
+          out += source[i] + (source[i + 1] ?? '')
+          i += 2
+          continue
+        }
+        out += source[i]
+        i += 1
+      }
+      out += quote
+      i += 1
+    } else if (
+      source.slice(i, i + 4).toLowerCase() === 'url(' &&
+      (i === 0 || !/[\w-]/.test(source[i - 1]))
+    ) {
+      out += source.slice(i, i + 4)
+      i += 4
+      while (i < source.length && source[i] !== ')') {
+        if (source[i] === '\\') {
+          out += source[i] + (source[i + 1] ?? '')
+          i += 2
+          continue
+        }
+        out += source[i]
+        i += 1
+      }
+      if (i < source.length) {
+        out += ')'
+        i += 1
+      }
+    } else {
+      out += ch
+      i += 1
+    }
+  }
+  return out
+}
+
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** The `{...}` body following `key:`, found by brace matching (a regex can't
- * tell which `}` closes the block). Returns null when the key is absent. */
-function objectBody(source, key) {
+/** The `{...}` body following top-level `key:`, found by brace matching at
+ * depth 0 so a nested key of the same name earlier in the object cannot hijack
+ * the lookup. Returns null when the key is absent. */
+function objectBody(source, key, { topLevel = false } = {}) {
+  const re = new RegExp(`^\\s*(?:(['"])${escapeRegExp(key)}\\1|${escapeRegExp(key)})\\s*:\\s*\\{`)
+  if (topLevel) {
+    for (const entry of splitEntries(source)) {
+      const m = re.exec(entry)
+      if (m) return sliceBraces(entry, m[0].length - 1)
+    }
+    return null
+  }
   const at = source.search(new RegExp(`\\b${escapeRegExp(key)}\\s*:\\s*\\{`))
   if (at === -1) return null
   return sliceBraces(source, source.indexOf('{', at))
@@ -246,15 +313,21 @@ function checkMotionKeywords(root, warn) {
   walk(root)
 
   // An override block is not part of a token's name: the overlay drops
-  // `reduced` and the breakpoint names before it looks an `options` entry up.
-  const overrides = new Set(['reduced'])
+  // `reduced`, `desktop`, and the breakpoint names (defaulting to phone/tablet
+  // when modulato.config.ts declares none) before looking an `options` entry up.
+  const overrides = new Set(['reduced', 'desktop'])
   const config = path.resolve(root, 'modulato.config.ts')
   const bps = fs.existsSync(config)
     ? objectBody(stripComments(fs.readFileSync(config, 'utf8')), 'breakpoints')
     : null
-  for (const entry of bps === null ? [] : splitEntries(bps)) {
-    const m = entry.match(/^\s*(?:(['"])([^'"]+)\1|([\w$]+))\s*:/)
-    if (m) overrides.add(m[2] ?? m[3])
+  if (bps === null) {
+    overrides.add('phone')
+    overrides.add('tablet')
+  } else {
+    for (const entry of splitEntries(bps)) {
+      const m = entry.match(/^\s*(?:(['"])([^'"]+)\1|([\w$]+))\s*:/)
+      if (m) overrides.add(m[2] ?? m[3])
+    }
   }
 
   for (const abs of files) {
@@ -336,7 +409,7 @@ function checkTypography(root, error, warn) {
   }
   const body = sliceBraces(src, src.indexOf('{', callAt))
   if (body === null) return
-  const stylesBody = objectBody(body, 'styles')
+  const stylesBody = objectBody(body, 'styles', { topLevel: true })
   if (stylesBody === null) {
     error(label, 'no `styles` — a type system with no named styles emits no CSS.')
     return
@@ -346,7 +419,7 @@ function checkTypography(root, error, warn) {
     const m = entry.match(/^\s*(?:(['"])([^'"]+)\1|([\w$]+))\s*:/)
     if (m) styles.add(m[2] ?? m[3])
   }
-  const scaleBody = objectBody(body, 'scale')
+  const scaleBody = objectBody(body, 'scale', { topLevel: true })
   const steps = new Set()
   if (scaleBody !== null)
     for (const entry of splitEntries(scaleBody)) {
@@ -381,7 +454,7 @@ function checkTypography(root, error, warn) {
 
   for (const abs of sheets) {
     const rel = path.relative(root, abs).split(path.sep).join('/')
-    const text = stripComments(fs.readFileSync(abs, 'utf8'))
+    const text = stripCssComments(fs.readFileSync(abs, 'utf8'), abs.endsWith('.scss'))
     for (const m of text.matchAll(/--type-([a-zA-Z0-9_-]+)/g)) {
       const name = m[1]
       // Interpolated by SCSS (`--type-#{$name}-size`) — the shared mixin, and
@@ -421,7 +494,7 @@ function checkTypography(root, error, warn) {
   for (const abs of sheets) {
     if (!abs.startsWith(pagesDir + path.sep)) continue
     const rel = path.relative(root, abs).split(path.sep).join('/')
-    const text = stripComments(fs.readFileSync(abs, 'utf8'))
+    const text = stripCssComments(fs.readFileSync(abs, 'utf8'), abs.endsWith('.scss'))
     for (const property of ['font-family', 'font-size']) {
       const re = new RegExp(`(^|[;{\\s])${property}\\s*:\\s*([^;}]+)`, 'g')
       for (const m of text.matchAll(re)) {
@@ -494,8 +567,9 @@ function checkLoaderRequest(root, error) {
     // being built to fetch something, most likely — not the loader's.
     if (/\b(?:const|let|var|function)\s+request\b/.test(src)) continue
 
-    // A member access with no `?.` in front of it.
-    if (!/(?:^|[^?.\w])(?:\w+\.)?request\s*\./.test(src)) continue
+    // A member access on `request` with no `?.` directly after `request`
+    // (including `ctx?.request.headers`, where `ctx` is defined and `request` is undefined).
+    if (!/(?:^|[^\w])(?:\w+\s*(?:\?\.|\.))?request\s*\./.test(src)) continue
 
     const guarded =
       /if\s*\(\s*!\s*(?:\w+\.)?request\b/.test(src) ||
@@ -643,17 +717,38 @@ function checkTokensFolder(root, warn) {
  * as an object. The build fails on this too (@modulato/vite); here it is
  * caught before one is run. Same rule as `nonActionExports` there.
  */
+function isValidActionExportLine(line) {
+  if (/^export\s+(?:type|interface|declare)\b/.test(line)) return true
+  const m = /^export\s+const\s+[A-Za-z_$][\w$]*(?:\s*:[^=]+)?\s*=\s*action\s*/.exec(line)
+  if (!m) return false
+  let i = m[0].length
+  // Skip balanced `<...>` generic arguments (e.g. `action<Record<string, unknown>>(...)`).
+  if (line[i] === '<') {
+    let depth = 0
+    while (i < line.length) {
+      if (line[i] === '<') depth += 1
+      else if (line[i] === '>') {
+        depth -= 1
+        if (depth === 0) {
+          i += 1
+          break
+        }
+      }
+      i += 1
+    }
+    while (i < line.length && /\s/.test(line[i])) i += 1
+  }
+  return line[i] === '('
+}
+
 function checkServerExports(root, error) {
   for (const route of scanRoutes(root)) {
     const abs = path.join(route.dir, 'server.ts')
     if (!fs.existsSync(abs)) continue
-    const stray = [...fs.readFileSync(abs, 'utf8').matchAll(/^export\b.*$/gm)]
+    const clean = stripComments(fs.readFileSync(abs, 'utf8'))
+    const stray = [...clean.matchAll(/^export\b.*$/gm)]
       .map((m) => m[0].trim())
-      .filter(
-        (line) =>
-          !/^export\s+const\s+[A-Za-z_$][\w$]*\s*=\s*action\s*(?:<[^>]*>)?\s*\(/.test(line) &&
-          !/^export\s+(?:type|interface|declare)\b/.test(line),
-      )
+      .filter((line) => !isValidActionExportLine(line))
     for (const line of stray)
       error(
         `pages/${route.id}/server.ts`,

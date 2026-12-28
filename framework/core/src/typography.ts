@@ -204,9 +204,11 @@ const isFluid = (value: unknown): value is FluidValue =>
 
 /** A CSS identifier fragment — variable names are built from author keys. */
 const safeKey = (key: string) => key.replace(/[^a-zA-Z0-9_-]/g, '-')
-/** Strip characters that could break out of a CSS declaration, rule, or <style>. */
-const safeCssValue = (value: string) => value.replace(/[{};\r\n]|<\//g, '')
-const safeCssHeader = (value: string) => value.replace(/[{}@\r\n]|<\//g, '')
+/** Strip characters that could break out of a CSS declaration, rule, comment, or <style>. */
+const safeCssValue = (value: unknown) =>
+  typeof value === 'string' ? value.replace(/\/\*|\*\/|[<>{};\\\r\n]/g, '') : ''
+const safeCssHeader = (value: unknown) =>
+  typeof value === 'string' ? value.replace(/\/\*|\*\/|[<>{}@;\\\r\n]/g, '') : ''
 
 /** The CSS initial root font size — the constant a design's px are drawn at. */
 const ROOT_PX = 16
@@ -430,6 +432,8 @@ function paint(spec: TypographySpec | null): void {
  * no-op. In dev it also registers the tokens and repaints on every registry
  * edit, which is what turns a Tweak slider into a change on the page.
  */
+let unsubscribeType: (() => void) | null = null
+
 export function initTypography(
   spec: TypographySpec | null | undefined,
   breakpoints?: Record<string, string> | null,
@@ -439,7 +443,11 @@ export function initTypography(
   paint(tokens)
   if (!DEV || typeof window === 'undefined' || !tokens) return
   typeRegistry.register(typeFile, tokens)
-  typeRegistry.subscribe(() => paint(tokens))
+  unsubscribeType?.()
+  unsubscribeType = typeRegistry.subscribe(() => {
+    const live = typeRegistry.list().find((entry) => entry.file === typeFile)?.tokens
+    paint((live as TypographySpec | undefined) ?? tokens)
+  })
 }
 
 /**

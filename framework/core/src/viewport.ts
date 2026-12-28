@@ -43,11 +43,9 @@ const listeners = new Set<() => void>()
 
 function compute(): ViewportState {
   let active = 'desktop'
+  // Last matching query wins, matching CSS `@media` cascade order in typeCss().
   for (const [name, query] of queries) {
-    if (query.matches) {
-      active = name
-      break
-    }
+    if (query.matches) active = name
   }
   return {
     width: window.innerWidth,
@@ -61,6 +59,8 @@ function compute(): ViewportState {
 function update() {
   snapshot = compute()
   for (const listener of listeners) listener()
+  if (DEV && typeof window !== 'undefined')
+    window.dispatchEvent(new Event('modulato:viewport'))
 }
 
 /** Wire the store to the configured breakpoints. Called once by boot(). */
@@ -80,7 +80,7 @@ export function initViewport(userBreakpoints?: Record<string, string> | null): v
   reducedQuery.addEventListener('change', update)
   window.addEventListener('resize', update)
   initialized = true
-  snapshot = compute()
+  update()
 }
 
 function ensureInit() {

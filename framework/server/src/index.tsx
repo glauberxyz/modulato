@@ -83,7 +83,9 @@ const scriptBody = (text: string, isJson: boolean) =>
 function renderScripts(scripts: HeadScript[] = []): string {
   return scripts
     .map((s) => {
-      const isJson = typeof s.type === 'string' && s.type.toLowerCase().includes('json')
+      const type = typeof s.type === 'string' ? s.type.toLowerCase() : ''
+      const isJson =
+        type.includes('json') || type === 'importmap' || type === 'speculationrules'
       return `<script${attrs(s, ['children'])}>${scriptBody(s.children ?? '', isJson)}</script>\n`
     })
     .join('')
