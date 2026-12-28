@@ -253,7 +253,9 @@ async function start({
     hideStyle.remove()
     const runs: Array<Promise<void> | void> = []
     if (shellDef) runs.push(shellDef.run({ element: container, route }))
-    if (pageEl) {
+    // Bail out of the initial page intro if the user already navigated away
+    // via a persistent shell link while fonts or intro chunks were loading.
+    if (pageEl && pageEl.isConnected && window.location.pathname === entry.path) {
       const ctx = { element: pageEl, route }
       runs.push(pageDef ? pageDef.run(ctx) : defaultIntro(ctx))
     }

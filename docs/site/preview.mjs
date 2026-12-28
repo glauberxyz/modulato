@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { pipeline } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = path.dirname(fileURLToPath(import.meta.url))
@@ -26,13 +27,22 @@ const MIME = {
 }
 
 const port = Number(process.env.PORT ?? 4173)
+const host = process.env.HOST ?? '127.0.0.1'
 const realStaticDir = fs.existsSync(staticDir) ? fs.realpathSync(staticDir) : staticDir
 http
   .createServer(async (req, res) => {
+    let url
     try {
       const raw = req.url ?? '/'
-      const safe = /^[/\\]{2,}/.test(raw) ? `/${raw.replace(/^[/\\]+/, '')}` : raw
-      const url = new URL(safe, 'http://localhost')
+      const safe = `/${raw.replace(/^[/\\]+/, '')}`
+      url = new URL(safe, 'http://localhost')
+      if (url.origin !== 'http://localhost') throw new Error('invalid url')
+    } catch {
+      if (!res.headersSent) res.statusCode = 400
+      if (!res.writableEnded) res.end('Bad Request')
+      return
+    }
+    try {
       if (req.method === 'GET' || req.method === 'HEAD') {
         let file = ''
         try {
@@ -50,21 +60,22 @@ http
               return
             }
             const stream = fs.createReadStream(realFile)
-            stream.on('error', () => {
+            pipeline(stream, res, (err) => {
+              if (!err) return
               if (!res.headersSent) res.statusCode = 500
               if (!res.writableEnded) res.end()
             })
-            stream.pipe(res)
             return
           }
         }
       }
       await handler(req, res)
-    } catch {
-      if (!res.headersSent) res.statusCode = 400
-      if (!res.writableEnded) res.end('Bad Request')
+    } catch (error) {
+      console.error('[modulato] preview handler failed', error)
+      if (!res.headersSent) res.statusCode = 500
+      if (!res.writableEnded) res.end('Internal Server Error')
     }
   })
-  .listen(port, () => {
-    console.log(`vercel-output preview on http://localhost:${port}`)
+  .listen(port, host, () => {
+    console.log(`vercel-output preview on http://${host}:${port}`)
   })

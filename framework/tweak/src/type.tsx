@@ -542,8 +542,24 @@ function Popup({
   const [scope, setScope] = useState<'style' | 'selector'>('style')
   const [selector, setSelector] = useState(target.selectors[0] ?? '')
   const [status, setStatus] = useState('')
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashStatus = useCallback((msg: string, ms = 2500) => {
+    if (statusTimer.current) clearTimeout(statusTimer.current)
+    setStatus(msg)
+    statusTimer.current = setTimeout(() => {
+      statusTimer.current = null
+      setStatus('')
+    }, ms)
+  }, [])
+  useEffect(
+    () => () => {
+      if (statusTimer.current) clearTimeout(statusTimer.current)
+    },
+    [],
+  )
 
   useEffect(() => {
+    if (statusTimer.current) clearTimeout(statusTimer.current)
     setScope('style')
     setSelector(target.selectors[0] ?? '')
     setStatus('')
@@ -573,7 +589,17 @@ function Popup({
   // A breakpoint block shadows the base value at this width, so an edit here
   // would write a number the reader cannot see move. Say so rather than
   // letting the slider look broken.
-  const bp = handle.viewport.breakpoint
+  const bp = useSyncExternalStore(
+    useCallback((cb: () => void) => {
+      window.addEventListener('modulato:viewport', cb)
+      window.addEventListener('resize', cb)
+      return () => {
+        window.removeEventListener('modulato:viewport', cb)
+        window.removeEventListener('resize', cb)
+      }
+    }, []),
+    () => handle.viewport.breakpoint,
+  )
   const shadowed = !!(styleDef && bp && typeof styleDef[bp] === 'object')
 
   const read = (field: Field): unknown =>
@@ -621,15 +647,15 @@ function Popup({
 
   const save = async () => {
     if (!handle.type || !dirty.length) return
+    if (statusTimer.current) clearTimeout(statusTimer.current)
     setStatus('saving…')
     try {
       await saveTokens(typeFile(handle), dirty)
       handle.type.markSaved(typeFile(handle))
-      setStatus(`saved ${typeFile(handle)}`)
+      flashStatus(`saved ${typeFile(handle)}`, 2500)
     } catch (error) {
-      setStatus(`save failed: ${error instanceof Error ? error.message : String(error)}`)
+      flashStatus(`save failed: ${error instanceof Error ? error.message : String(error)}`, 2500)
     }
-    setTimeout(() => setStatus(''), 2500)
   }
 
   // Below the element, or above it when there is no room — and clamped into
@@ -671,8 +697,7 @@ function Popup({
             title="open in editor"
             onClick={() => {
               void openInEditor(target.source as string).catch((error) => {
-                setStatus(`open failed: ${error instanceof Error ? error.message : String(error)}`)
-                setTimeout(() => setStatus(''), 2500)
+                flashStatus(`open failed: ${error instanceof Error ? error.message : String(error)}`, 2500)
               })
             }}
           >
@@ -875,9 +900,10 @@ export function TypeMode() {
       if (state.current.frozen) setSelected(null)
       else typeMode.set(false)
     }
-    // Keep the outline and the card on the element as the page moves.
+    // Keep the outline and the card on the element as the page moves; drop
+    // selection if the element was detached by navigation or HMR.
     const refresh = () => {
-      setSelected((s) => (s ? { ...s, rect: s.el.getBoundingClientRect() } : s))
+      setSelected((s) => (s && s.el.isConnected ? { ...s, rect: s.el.getBoundingClientRect() } : null))
       if (!state.current.frozen) {
         const { x, y } = pointer.current
         setHover(x >= 0 ? resolve(x, y) : null)

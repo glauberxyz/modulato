@@ -22,14 +22,35 @@ export function loadEnvFiles(root) {
       const [, key, rawValue] = match
       if (fromRealEnv.has(key)) continue // an exported var beats any file
       let value = rawValue
-      if (
-        value.length >= 2 &&
-        ((value.startsWith('"') && value.endsWith('"')) ||
-          (value.startsWith("'") && value.endsWith("'")))
-      ) {
+      if (value.startsWith('"') || value.startsWith("'")) {
         const quote = value[0]
-        value = value.slice(1, -1)
-        if (quote === '"') value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r')
+        // Find matching unescaped closing quote; allow trailing whitespace or `# comment`.
+        let end = -1
+        for (let i = 1; i < value.length; i += 1) {
+          if (quote === '"' && value[i] === '\\') {
+            i += 1
+            continue
+          }
+          if (value[i] === quote) {
+            const rest = value.slice(i + 1).trim()
+            if (!rest || rest.startsWith('#')) {
+              end = i
+              break
+            }
+          }
+        }
+        if (end !== -1) {
+          value = value.slice(1, end)
+          if (quote === '"') {
+            // Single-pass unescape so `\\n` stays literal `\n` rather than `\` + newline.
+            value = value.replace(/\\([nr"\\])/g, (_, ch) =>
+              ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch,
+            )
+          }
+        } else {
+          const commentAt = value.search(/\s+#/)
+          if (commentAt !== -1) value = value.slice(0, commentAt).trimEnd()
+        }
       } else {
         const commentAt = value.search(/\s+#/)
         if (commentAt !== -1) value = value.slice(0, commentAt).trimEnd()

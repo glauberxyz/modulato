@@ -30,19 +30,60 @@ export function Scene() {
 
     const sceneProg = buildProgram(gl, VERT, SCENE_FRAG)
     const paperProg = buildProgram(gl, VERT, PAPER_FRAG)
-    if (!sceneProg || !paperProg) return
+    if (!sceneProg || !paperProg) {
+      if (sceneProg) gl.deleteProgram(sceneProg)
+      if (paperProg) gl.deleteProgram(paperProg)
+      return
+    }
 
     // Fullscreen triangle shared by both passes
     const buffer = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
-    const bindQuad = (prog: WebGLProgram) => {
-      const position = gl.getAttribLocation(prog, 'a_position')
+    const scenePos = gl.getAttribLocation(sceneProg, 'a_position')
+    const paperPos = gl.getAttribLocation(paperProg, 'a_position')
+    const bindQuad = (position: number) => {
+      if (position < 0) return
       gl.enableVertexAttribArray(position)
       gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
     }
 
-    const u = (prog: WebGLProgram, name: string) => gl.getUniformLocation(prog, name)
+    const sceneU = {
+      resolution: gl.getUniformLocation(sceneProg, 'u_resolution'),
+      time: gl.getUniformLocation(sceneProg, 'u_time'),
+      ring: gl.getUniformLocation(sceneProg, 'u_ring'),
+      cam: gl.getUniformLocation(sceneProg, 'u_cam'),
+      band: gl.getUniformLocation(sceneProg, 'u_band'),
+      cap: gl.getUniformLocation(sceneProg, 'u_cap'),
+      clear: gl.getUniformLocation(sceneProg, 'u_clear'),
+    }
+    const paperU = {
+      image: gl.getUniformLocation(paperProg, 'u_image'),
+      noiseTexture: gl.getUniformLocation(paperProg, 'u_noiseTexture'),
+      imageAspectRatio: gl.getUniformLocation(paperProg, 'u_imageAspectRatio'),
+      colorBack: gl.getUniformLocation(paperProg, 'u_colorBack'),
+      colorC: gl.getUniformLocation(paperProg, 'u_colorC'),
+      colorM: gl.getUniformLocation(paperProg, 'u_colorM'),
+      colorY: gl.getUniformLocation(paperProg, 'u_colorY'),
+      colorK: gl.getUniformLocation(paperProg, 'u_colorK'),
+      size: gl.getUniformLocation(paperProg, 'u_size'),
+      minDot: gl.getUniformLocation(paperProg, 'u_minDot'),
+      contrast: gl.getUniformLocation(paperProg, 'u_contrast'),
+      gridNoise: gl.getUniformLocation(paperProg, 'u_gridNoise'),
+      softness: gl.getUniformLocation(paperProg, 'u_softness'),
+      type: gl.getUniformLocation(paperProg, 'u_type'),
+      grainSize: gl.getUniformLocation(paperProg, 'u_grainSize'),
+      grainMixer: gl.getUniformLocation(paperProg, 'u_grainMixer'),
+      grainOverlay: gl.getUniformLocation(paperProg, 'u_grainOverlay'),
+      floodC: gl.getUniformLocation(paperProg, 'u_floodC'),
+      floodM: gl.getUniformLocation(paperProg, 'u_floodM'),
+      floodY: gl.getUniformLocation(paperProg, 'u_floodY'),
+      floodK: gl.getUniformLocation(paperProg, 'u_floodK'),
+      gainC: gl.getUniformLocation(paperProg, 'u_gainC'),
+      gainM: gl.getUniformLocation(paperProg, 'u_gainM'),
+      gainY: gl.getUniformLocation(paperProg, 'u_gainY'),
+      gainK: gl.getUniformLocation(paperProg, 'u_gainK'),
+    }
 
     // Static random texture for the halftone grid jitter (their randomRG)
     const noise = new Uint8Array(256 * 256 * 4)
@@ -62,13 +103,21 @@ export function Scene() {
     // Scene render target — pass 1 draws here, pass 2 reads it as u_image
     const sceneTex = gl.createTexture()
     const fbo = gl.createFramebuffer()
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    let ready = false
     const resize = () => {
-      canvas.width = Math.round(canvas.clientWidth * dpr)
-      canvas.height = Math.round(canvas.clientHeight * dpr)
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const w = Math.round(canvas.clientWidth * dpr)
+      const h = Math.round(canvas.clientHeight * dpr)
+      if (w <= 0 || h <= 0) {
+        ready = false
+        return
+      }
+      if (canvas.width === w && canvas.height === h && ready) return
+      canvas.width = w
+      canvas.height = h
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, sceneTex)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, canvas.width, canvas.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -76,6 +125,7 @@ export function Scene() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0)
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      ready = true
     }
     resize()
     window.addEventListener('resize', resize)
@@ -92,6 +142,7 @@ export function Scene() {
     ]
 
     renderRef.current = (timeMs) => {
+      if (!ready || canvas.width <= 0 || canvas.height <= 0) return
       const t = resolveTokens(tokens)
       const { speed, radius, height, count, camHeight, camDist, bandY, highlightCap, clear } = t.scene
       const print = t.print
@@ -100,62 +151,68 @@ export function Scene() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.useProgram(sceneProg)
-      bindQuad(sceneProg)
-      gl.uniform2f(u(sceneProg, 'u_resolution'), canvas.width, canvas.height)
-      gl.uniform1f(u(sceneProg, 'u_time'), (timeMs / 1000) * speed)
-      gl.uniform3f(u(sceneProg, 'u_ring'), radius, height, count)
-      gl.uniform2f(u(sceneProg, 'u_cam'), camHeight, camDist)
-      gl.uniform1f(u(sceneProg, 'u_band'), bandY)
-      gl.uniform1f(u(sceneProg, 'u_cap'), highlightCap)
-      gl.uniform1f(u(sceneProg, 'u_clear'), clear)
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+      bindQuad(scenePos)
+      gl.uniform2f(sceneU.resolution, canvas.width, canvas.height)
+      gl.uniform1f(sceneU.time, (timeMs / 1000) * speed)
+      gl.uniform3f(sceneU.ring, radius, height, count)
+      gl.uniform2f(sceneU.cam, camHeight, camDist)
+      gl.uniform1f(sceneU.band, bandY)
+      gl.uniform1f(sceneU.cap, highlightCap)
+      gl.uniform1f(sceneU.clear, clear)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
 
       // Pass 2: Paper's HalftoneCmyk over it
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.useProgram(paperProg)
-      bindQuad(paperProg)
+      bindQuad(paperPos)
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, sceneTex)
-      gl.uniform1i(u(paperProg, 'u_image'), 0)
+      gl.uniform1i(paperU.image, 0)
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, noiseTex)
-      gl.uniform1i(u(paperProg, 'u_noiseTexture'), 1)
-      gl.uniform1f(u(paperProg, 'u_imageAspectRatio'), canvas.width / canvas.height)
-      gl.uniform4f(u(paperProg, 'u_colorBack'), ...rgba('#ffffff'))
-      gl.uniform4f(u(paperProg, 'u_colorC'), ...rgba('#7a7a75'))
-      gl.uniform4f(u(paperProg, 'u_colorM'), ...rgba('#7a7a75'))
-      gl.uniform4f(u(paperProg, 'u_colorY'), ...rgba('#7a7a75'))
-      gl.uniform4f(u(paperProg, 'u_colorK'), ...rgba('#231f20'))
-      gl.uniform1f(u(paperProg, 'u_size'), print.size)
-      gl.uniform1f(u(paperProg, 'u_minDot'), 0)
-      gl.uniform1f(u(paperProg, 'u_contrast'), print.contrast)
-      gl.uniform1f(u(paperProg, 'u_gridNoise'), print.gridNoise)
-      gl.uniform1f(u(paperProg, 'u_softness'), print.softness)
-      gl.uniform1f(u(paperProg, 'u_type'), print.type) // 0 dots, 1 ink, 2 sharp
-      gl.uniform1f(u(paperProg, 'u_grainSize'), 0)
-      gl.uniform1f(u(paperProg, 'u_grainMixer'), 0)
-      gl.uniform1f(u(paperProg, 'u_grainOverlay'), print.grainOverlay)
+      gl.uniform1i(paperU.noiseTexture, 1)
+      gl.uniform1f(paperU.imageAspectRatio, canvas.width / canvas.height)
+      gl.uniform4f(paperU.colorBack, ...rgba('#ffffff'))
+      gl.uniform4f(paperU.colorC, ...rgba('#7a7a75'))
+      gl.uniform4f(paperU.colorM, ...rgba('#7a7a75'))
+      gl.uniform4f(paperU.colorY, ...rgba('#7a7a75'))
+      gl.uniform4f(paperU.colorK, ...rgba('#231f20'))
+      gl.uniform1f(paperU.size, print.size)
+      gl.uniform1f(paperU.minDot, 0)
+      gl.uniform1f(paperU.contrast, print.contrast)
+      gl.uniform1f(paperU.gridNoise, print.gridNoise)
+      gl.uniform1f(paperU.softness, print.softness)
+      gl.uniform1f(paperU.type, print.type) // 0 dots, 1 ink, 2 sharp
+      gl.uniform1f(paperU.grainSize, 0)
+      gl.uniform1f(paperU.grainMixer, 0)
+      gl.uniform1f(paperU.grainOverlay, print.grainOverlay)
       // Glauber's original HalftoneCMYK plate settings
-      gl.uniform1f(u(paperProg, 'u_floodC'), 0)
-      gl.uniform1f(u(paperProg, 'u_floodM'), 0)
-      gl.uniform1f(u(paperProg, 'u_floodY'), 0)
-      gl.uniform1f(u(paperProg, 'u_floodK'), print.floodK)
-      gl.uniform1f(u(paperProg, 'u_gainC'), -0.17)
-      gl.uniform1f(u(paperProg, 'u_gainM'), -0.45)
-      gl.uniform1f(u(paperProg, 'u_gainY'), -0.45)
-      gl.uniform1f(u(paperProg, 'u_gainK'), 0)
+      gl.uniform1f(paperU.floodC, 0)
+      gl.uniform1f(paperU.floodM, 0)
+      gl.uniform1f(paperU.floodY, 0)
+      gl.uniform1f(paperU.floodK, print.floodK)
+      gl.uniform1f(paperU.gainC, -0.17)
+      gl.uniform1f(paperU.gainM, -0.45)
+      gl.uniform1f(paperU.gainY, -0.45)
+      gl.uniform1f(paperU.gainK, 0)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
     renderRef.current(0) // first frame before the ticker starts
 
-    // No explicit context teardown: the canvas element itself is dropped on
-    // page unmount, and killing the context here breaks HMR remounts (React
-    // refresh reuses the element, and a lost context stays lost).
+    // Clean up GL objects without calling loseContext() so HMR/StrictMode
+    // remounts reuse the same canvas context cleanly without leaking memory.
     return () => {
       window.removeEventListener('resize', resize)
       observer.disconnect()
       renderRef.current = () => {}
+      gl.deleteFramebuffer(fbo)
+      gl.deleteTexture(sceneTex)
+      gl.deleteTexture(noiseTex)
+      gl.deleteBuffer(buffer)
+      gl.deleteProgram(sceneProg)
+      gl.deleteProgram(paperProg)
     }
   }, [])
 
@@ -607,11 +664,26 @@ function buildProgram(
   }
   const vert = compile(gl.VERTEX_SHADER, vertSrc)
   const frag = compile(gl.FRAGMENT_SHADER, fragSrc)
-  if (!vert || !frag) return null
+  if (!vert || !frag) {
+    if (vert) gl.deleteShader(vert)
+    if (frag) gl.deleteShader(frag)
+    return null
+  }
   const program = gl.createProgram()
-  if (!program) return null
+  if (!program) {
+    gl.deleteShader(vert)
+    gl.deleteShader(frag)
+    return null
+  }
   gl.attachShader(program, vert)
   gl.attachShader(program, frag)
   gl.linkProgram(program)
+  gl.deleteShader(vert)
+  gl.deleteShader(frag)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.error('[scene]', gl.getProgramInfoLog(program))
+    gl.deleteProgram(program)
+    return null
+  }
   return program
 }

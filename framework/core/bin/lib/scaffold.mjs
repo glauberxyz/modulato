@@ -45,6 +45,11 @@ function write(root, relPath, content, queued) {
   queued.push({ relPath, content })
 }
 
+function isInside(target, root) {
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep
+  return target === root || target.startsWith(prefix)
+}
+
 /**
  * Scaffolds are ATOMIC: every target path is checked before anything is
  * written, so a failed scaffold changes nothing — agents can retry with a
@@ -54,8 +59,19 @@ function commit(root, queued) {
   const realRoot = fs.realpathSync(path.resolve(root))
   for (const { relPath } of queued) {
     const abs = path.resolve(realRoot, relPath)
-    if (!abs.startsWith(realRoot + path.sep))
+    if (!isInside(abs, realRoot) || abs === realRoot)
       fail(`${relPath} escapes project root — refusing to write (nothing was created)`)
+    // Resolve the deepest existing ancestor BEFORE any mkdirSync so an
+    // existing symlinked parent (e.g. `pages -> /tmp/outside`) cannot cause
+    // directories to be created outside the project root or violate atomicity.
+    let ancestor = path.dirname(abs)
+    while (!fs.existsSync(ancestor)) {
+      const parent = path.dirname(ancestor)
+      if (parent === ancestor) break
+      ancestor = parent
+    }
+    if (!isInside(fs.realpathSync(ancestor), realRoot))
+      fail(`${relPath} parent escapes project root — refusing to write (nothing was created)`)
     // lstatSync catches dangling symlinks (which fs.existsSync misses).
     let exists = false
     try {
@@ -69,7 +85,7 @@ function commit(root, queued) {
     const abs = path.resolve(realRoot, relPath)
     const dir = path.dirname(abs)
     fs.mkdirSync(dir, { recursive: true })
-    if (!fs.realpathSync(dir).startsWith(realRoot))
+    if (!isInside(fs.realpathSync(dir), realRoot))
       fail(`${relPath} parent escapes project root — refusing to write`)
     fs.writeFileSync(abs, content, { flag: 'wx' })
   }

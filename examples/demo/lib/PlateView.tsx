@@ -17,7 +17,19 @@ import './plate-view.scss'
  * the exact figure they opened (see the scroll note in each chapter's
  * config.ts), and the running head carries the site's own navigation.
  */
-export function PlateView({ figure, chapter }: { figure: Figure; chapter: string }) {
+export function PlateView({ figure, chapter }: { figure?: Figure; chapter: string }) {
+  if (!figure) {
+    return (
+      <article className="plate" data-page={`${chapter}/missing`}>
+        <div className="plate__sheet">
+          <h1 className="plate__title">Plate not found</h1>
+          <a className="plate__source" href={`/${chapter}`}>
+            Back to {chapter}
+          </a>
+        </div>
+      </article>
+    )
+  }
   return (
     <article className="plate" data-page={`${chapter}/${figure.slug}`}>
       <div className="plate__stage">

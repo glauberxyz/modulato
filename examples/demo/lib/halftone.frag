@@ -91,7 +91,12 @@ vec3 hash23(vec2 p) {
   p3 += dot(p3, p3.yzx + 19.19);
   return fract(vec3(p3.x * p3.y, p3.y * p3.z, p3.z * p3.x));
 }
-float sst(float edge0, float edge1, float x) { return smoothstep(edge0, edge1, x); }
+float sst(float edge0, float edge1, float x) {
+  float d = edge1 - edge0;
+  if (abs(d) < 1e-6) return x >= edge1 ? 1.0 : 0.0;
+  float t = clamp((x - edge0) / d, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
 
 vec3 valueNoise3(vec2 st) {
   vec2 i = floor(st), f = fract(st);
@@ -101,8 +106,8 @@ vec3 valueNoise3(vec2 st) {
 }
 
 float getUvFrame(vec2 uv, vec2 pad) {
-  return smoothstep(-pad.x, 0., uv.x) * smoothstep(1. + pad.x, 1., uv.x)
-       * smoothstep(-pad.y, 0., uv.y) * smoothstep(1. + pad.y, 1., uv.y);
+  return sst(-pad.x, 0., uv.x) * (1.0 - sst(1., 1. + pad.x, uv.x))
+       * sst(-pad.y, 0., uv.y) * (1.0 - sst(1., 1. + pad.y, uv.y));
 }
 
 /* MODIFIED: split-tone before separating — shadows toward u_warm.rgb,
@@ -149,8 +154,7 @@ vec2 cellCenterPos(vec2 uv, vec2 cellOffset, float channelIdx) {
   vec2 cellCenter = floor(uv) + .5 + cellOffset;
   return cellCenter + (randomRG(cellCenter + channelIdx * 50.) - .5) * u_gridNoise;
 }
-vec2 gridToImageUV(vec2 cellCenter, float cosA, float sinA, float shift, vec2 pad) {
-  vec2 uv = (mat2(cosA, -sinA, sinA, cosA) * (cellCenter - shift)) * pad + 0.5;
+vec2 applyCover(vec2 uv) {
   /* Cover: sample a centered window of the source whose shape matches the
      frame, so the source fills it and the overflow is cropped rather than
      squashed. Every plate goes through here, so one place does all four. */
@@ -158,6 +162,10 @@ vec2 gridToImageUV(vec2 cellCenter, float cosA, float sinA, float shift, vec2 pa
     ? vec2(1.0, u_sourceAspect / u_imageAspectRatio)
     : vec2(u_imageAspectRatio / u_sourceAspect, 1.0);
   return mix(uv, (uv - 0.5) * win + 0.5, u_cover);
+}
+vec2 gridToImageUV(vec2 cellCenter, float cosA, float sinA, float shift, vec2 pad) {
+  vec2 uv = (mat2(cosA, -sinA, sinA, cosA) * (cellCenter - shift)) * pad + 0.5;
+  return applyCover(uv);
 }
 
 void colorMask(vec2 pos, vec2 cellCenter, float rad, float transparency, float channelAddon,
@@ -207,26 +215,43 @@ void main() {
   bool isJoined = u_type > 0.5;
   int w = int(u_window);
 
-  for (int dy = -2; dy <= 2; dy++) {
-    for (int dx = -2; dx <= 2; dx++) {
-      if (abs(dx) > w || abs(dy) > w) continue;
-      vec2 cellOffset = vec2(float(dx), float(dy));
+  if (u_type < 1.5) {
+    for (int dy = -2; dy <= 2; dy++) {
+      for (int dx = -2; dx <= 2; dx++) {
+        if (abs(dx) > w || abs(dy) > w) continue;
+        vec2 cellOffset = vec2(float(dx), float(dy));
 
-      vec2 ccC = cellCenterPos(uvC, cellOffset, 0.);
-      vec4 texC = texture(u_image, gridToImageUV(ccC, cosC, sinC, shiftC, pad));
-      colorMask(uvC, ccC, getCyan(texC), insideImageBox * texC.a, u_floodC, u_gainC, generalComp, isJoined, outMask[0]);
+        vec2 ccC = cellCenterPos(uvC, cellOffset, 0.);
+        vec4 texC = texture(u_image, gridToImageUV(ccC, cosC, sinC, shiftC, pad));
+        colorMask(uvC, ccC, getCyan(texC), insideImageBox * texC.a, u_floodC, u_gainC, generalComp, isJoined, outMask[0]);
 
-      vec2 ccM = cellCenterPos(uvM, cellOffset, 1.);
-      vec4 texM = texture(u_image, gridToImageUV(ccM, cosM, sinM, shiftM, pad));
-      colorMask(uvM, ccM, getMagenta(texM), insideImageBox * texM.a, u_floodM, u_gainM, generalComp, isJoined, outMask[1]);
+        vec2 ccM = cellCenterPos(uvM, cellOffset, 1.);
+        vec4 texM = texture(u_image, gridToImageUV(ccM, cosM, sinM, shiftM, pad));
+        colorMask(uvM, ccM, getMagenta(texM), insideImageBox * texM.a, u_floodM, u_gainM, generalComp, isJoined, outMask[1]);
 
-      vec2 ccY = cellCenterPos(uvY, cellOffset, 2.);
-      vec4 texY = texture(u_image, gridToImageUV(ccY, cosY, sinY, shiftY, pad));
-      colorMask(uvY, ccY, getYellow(texY), insideImageBox * texY.a, u_floodY, u_gainY, generalComp, isJoined, outMask[2]);
+        vec2 ccY = cellCenterPos(uvY, cellOffset, 2.);
+        vec4 texY = texture(u_image, gridToImageUV(ccY, cosY, sinY, shiftY, pad));
+        colorMask(uvY, ccY, getYellow(texY), insideImageBox * texY.a, u_floodY, u_gainY, generalComp, isJoined, outMask[2]);
 
-      vec2 ccK = cellCenterPos(uvK, cellOffset, 3.);
-      vec4 texK = texture(u_image, gridToImageUV(ccK, cosK, sinK, shiftK, pad));
-      colorMask(uvK, ccK, getBlack(texK), insideImageBox * texK.a, u_floodK, u_gainK, generalComp, isJoined, outMask[3]);
+        vec2 ccK = cellCenterPos(uvK, cellOffset, 3.);
+        vec4 texK = texture(u_image, gridToImageUV(ccK, cosK, sinK, shiftK, pad));
+        colorMask(uvK, ccK, getBlack(texK), insideImageBox * texK.a, u_floodK, u_gainK, generalComp, isJoined, outMask[3]);
+      }
+    }
+  } else {
+    // sharp: sample color once per pixel rather than per cell center.
+    vec4 tex = texture(u_image, applyCover(uv));
+    float alpha = insideImageBox * tex.a;
+    float cRad = getCyan(tex), mRad = getMagenta(tex), yRad = getYellow(tex), kRad = getBlack(tex);
+    for (int dy = -2; dy <= 2; dy++) {
+      for (int dx = -2; dx <= 2; dx++) {
+        if (abs(dx) > w || abs(dy) > w) continue;
+        vec2 cellOffset = vec2(float(dx), float(dy));
+        colorMask(uvC, cellCenterPos(uvC, cellOffset, 0.), cRad, alpha, u_floodC, u_gainC, generalComp, isJoined, outMask[0]);
+        colorMask(uvM, cellCenterPos(uvM, cellOffset, 1.), mRad, alpha, u_floodM, u_gainM, generalComp, isJoined, outMask[1]);
+        colorMask(uvY, cellCenterPos(uvY, cellOffset, 2.), yRad, alpha, u_floodY, u_gainY, generalComp, isJoined, outMask[2]);
+        colorMask(uvK, cellCenterPos(uvK, cellOffset, 3.), kRad, alpha, u_floodK, u_gainK, generalComp, isJoined, outMask[3]);
+      }
     }
   }
 

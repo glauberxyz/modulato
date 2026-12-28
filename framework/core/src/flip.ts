@@ -88,11 +88,17 @@ const CONTENT_STYLES = ['objectFit', 'objectPosition', 'borderRadius'] as const
  */
 export async function flipShared(
   pair: SharedPair,
-  options: { duration?: number; easing?: string; delay?: number } = {},
+  options: { duration?: number; easing?: string; delay?: number; signal?: AbortSignal } = {},
 ): Promise<void> {
-  const { duration = 600, easing = 'cubic-bezier(0.16, 1, 0.3, 1)', delay = 0 } = options
+  const { duration = 600, easing = 'cubic-bezier(0.16, 1, 0.3, 1)', delay = 0, signal } = options
+  if (signal?.aborted) return
   const clone = pair.from.cloneNode(true) as HTMLElement
+  clone.removeAttribute('id')
   clone.removeAttribute('data-shared')
+  clone.querySelectorAll('[id],[data-shared]').forEach((el) => {
+    el.removeAttribute('id')
+    el.removeAttribute('data-shared')
+  })
   clone.setAttribute('data-modulato-clone', '')
   // Read from the SOURCE, before it is hidden — computed style is what the
   // element actually resolved to, whichever selector got there.
@@ -100,6 +106,13 @@ export async function flipShared(
   for (const prop of CONTENT_STYLES) clone.style[prop] = computed[prop]
   Object.assign(clone.style, {
     position: 'fixed',
+    visibility: 'visible',
+    boxSizing: 'border-box',
+    maxWidth: 'none',
+    maxHeight: 'none',
+    minWidth: '0',
+    minHeight: '0',
+    transform: 'none',
     margin: '0',
     zIndex: '50',
     pointerEvents: 'none',
@@ -118,29 +131,51 @@ export async function flipShared(
   // too; it is that renderer's job to draw it.
   window.dispatchEvent(new CustomEvent<FlipEventDetail>('modulato:flip', { detail: { clone, pair } }))
 
-  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
+  let anim: Animation | null = null
+  const onAbort = () => anim?.cancel()
+  signal?.addEventListener('abort', onAbort, { once: true })
 
   try {
-    await clone.animate(
-      [
-        {
-          top: `${pair.fromRect.top}px`,
-          left: `${pair.fromRect.left}px`,
-          width: `${pair.fromRect.width}px`,
-          height: `${pair.fromRect.height}px`,
-        },
-        {
-          top: `${pair.toRect.top}px`,
-          left: `${pair.toRect.left}px`,
-          width: `${pair.toRect.width}px`,
-          height: `${pair.toRect.height}px`,
-        },
-      ],
-      { duration, easing, fill: 'forwards' },
-    ).finished
+    if (delay > 0) {
+      await new Promise<void>((resolve) => {
+        if (signal?.aborted) return resolve()
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', done)
+          resolve()
+        }, delay)
+        const done = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+        signal?.addEventListener('abort', done, { once: true })
+      })
+    }
+    if (!signal?.aborted) {
+      anim = clone.animate(
+        [
+          {
+            top: `${pair.fromRect.top}px`,
+            left: `${pair.fromRect.left}px`,
+            width: `${pair.fromRect.width}px`,
+            height: `${pair.fromRect.height}px`,
+          },
+          {
+            top: `${pair.toRect.top}px`,
+            left: `${pair.toRect.left}px`,
+            width: `${pair.toRect.width}px`,
+            height: `${pair.toRect.height}px`,
+          },
+        ],
+        { duration, easing, fill: 'forwards' },
+      )
+      await anim.finished
+    }
   } catch {
     /* animation cancelled — still reveal the target */
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
+    pair.from.style.visibility = ''
+    pair.to.style.visibility = ''
+    clone.remove()
   }
-  pair.to.style.visibility = ''
-  clone.remove()
 }

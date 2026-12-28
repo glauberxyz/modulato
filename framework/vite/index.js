@@ -56,13 +56,26 @@ function refuseCrossSite(req, res) {
     return true
   }
   // When `Sec-Fetch-Site` is omitted (older browsers, stripped headers) but an
-  // `Origin` header is present, verify it matches the request's Host.
+  // `Origin` header is present, verify its protocol and normalized host match.
   const origin = req.headers.origin
   if (origin !== undefined) {
     try {
-      const originHost = new URL(origin).host
-      const expectedHost = req.headers['x-forwarded-host']?.split(',')[0].trim() || req.headers.host
-      if (expectedHost && originHost === expectedHost) return false
+      const originUrl = new URL(origin)
+      const isHttp = originUrl.protocol === 'http:' || originUrl.protocol === 'https:'
+      const trustProxy =
+        process.env.MODULATO_TRUST_PROXY === '1' || process.env.MODULATO_TRUST_PROXY === 'true'
+      const rawHost =
+        (trustProxy &&
+          req.headers['x-forwarded-host']
+            ?.split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .at(-1)) ||
+        req.headers.host
+      const expectedHost = rawHost ? new URL(`http://${rawHost}`).host : null
+      const encrypted = Boolean(req.socket?.encrypted)
+      const protoOk = !encrypted || originUrl.protocol === 'https:'
+      if (isHttp && protoOk && expectedHost && originUrl.host === expectedHost) return false
     } catch {}
     res.statusCode = 403
     res.setHeader('content-type', 'application/json')
@@ -178,7 +191,7 @@ function tokenFile(root, name) {
 /** Is this absolute path the site's `<name>.ts`, in either spelling? */
 function isTokenFile(root, name, file) {
   const f = vite.normalizePath(file)
-  return f === abs(root, 'tokens', `${name}.ts`) || f === abs(root, `${name}.ts`)
+  return samePath(f, abs(root, 'tokens', `${name}.ts`)) || samePath(f, abs(root, `${name}.ts`))
 }
 
 /**
@@ -193,23 +206,84 @@ function abs(...segments) {
   return vite.normalizePath(path.resolve(...segments))
 }
 
+function realpathIfExists(dir) {
+  try {
+    return vite.normalizePath(fs.realpathSync(dir))
+  } catch {
+    return null
+  }
+}
+
 const CASE_INSENSITIVE_FS = process.platform === 'darwin' || process.platform === 'win32'
+
+function samePath(a, b) {
+  if (!a || !b) return false
+  return CASE_INSENSITIVE_FS ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+
+function endsWithPath(file, suffix) {
+  return CASE_INSENSITIVE_FS
+    ? file.toLowerCase().endsWith(suffix.toLowerCase())
+    : file.endsWith(suffix)
+}
 
 /** `file` is inside `dir` (both normalized) — not merely sharing a prefix. */
 function isUnder(file, dir) {
+  if (!dir) return false
   if (CASE_INSENSITIVE_FS) return file.toLowerCase().startsWith(`${dir.toLowerCase()}/`)
   return file.startsWith(`${dir}/`)
 }
 
-function isServerActionFile(file, pagesDir) {
-  if (!isUnder(file, pagesDir)) return false
-  return CASE_INSENSITIVE_FS ? file.toLowerCase().endsWith('/server.ts') : file.endsWith('/server.ts')
+/** Relative POSIX path of `file` under the first matching base dir, or null. */
+function relativeIfUnder(file, ...dirs) {
+  for (const dir of dirs) {
+    if (dir && isUnder(file, dir)) return file.slice(dir.length + 1)
+  }
+  return null
+}
+
+/**
+ * Resolve `file` to its relative path under `pagesDir`, accounting for
+ * symlinked `pages/` or symlinked route folders (Rollup resolves symlinks to
+ * their realpath before `transform()` runs, which would otherwise miss
+ * `server.ts` stubbing and ship server-only code to the browser).
+ */
+function resolvePageRel(file, pagesDir, realPagesDir) {
+  const direct = relativeIfUnder(file, pagesDir, realPagesDir)
+  if (direct !== null) return direct
+  // Check symlinked subdirectories inside pagesDir (e.g. pages/checkout -> ../../shared/checkout).
+  const walk = (dir, prefix, seen) => {
+    if (!fs.existsSync(dir)) return null
+    for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, dirent.name)
+      const id = prefix ? `${prefix}/${dirent.name}` : dirent.name
+      if (dirent.isSymbolicLink()) {
+        const real = realpathIfExists(full)
+        if (!real || seen.has(real)) continue
+        try {
+          if (!fs.statSync(real).isDirectory()) continue
+        } catch {
+          continue
+        }
+        seen.add(real)
+        const rel = relativeIfUnder(file, real)
+        if (rel !== null) return `${id}/${rel}`
+        const nested = walk(real, id, seen)
+        if (nested !== null) return nested
+      } else if (dirent.isDirectory()) {
+        const nested = walk(full, id, seen)
+        if (nested !== null) return nested
+      }
+    }
+    return null
+  }
+  return walk(pagesDir, '', new Set())
 }
 
 /** Root-relative POSIX URL prefix for a configured directory (e.g. `/pages`). */
 function relPrefix(root, dir) {
-  const rel = path.relative(root, dir).split(path.sep).join('/')
-  return `/${rel.replace(/^\/+|\/+$/g, '')}`
+  const rel = path.relative(root, dir).split(path.sep).join('/').replace(/^\/+|\/+$/g, '')
+  return rel ? `/${rel}` : ''
 }
 
 /**
@@ -225,7 +299,9 @@ function relPrefix(root, dir) {
  */
 export default function modulato(options = {}) {
   /** @type {string} */ let root
+  /** @type {string | null} */ let realRoot = null
   /** @type {string} */ let pagesDir
+  /** @type {string | null} */ let realPagesDir = null
   /** @type {string} */ let transitionsDir
   /** @type {string} */ let behaviorsDir
   let isSsrBuild = false
@@ -313,8 +389,10 @@ export default function modulato(options = {}) {
     },
 
     configResolved(config) {
-      root = config.root
+      root = vite.normalizePath(config.root)
+      realRoot = realpathIfExists(root)
       pagesDir = abs(root, options.pagesDir ?? 'pages')
+      realPagesDir = realpathIfExists(pagesDir)
       transitionsDir = abs(root, options.transitionsDir ?? 'transitions')
       behaviorsDir = abs(root, options.behaviorsDir ?? 'behaviors')
       isSsrBuild = config.command === 'build' && !!config.build.ssr
@@ -332,7 +410,7 @@ export default function modulato(options = {}) {
           return fs.existsSync(userApp) ? userApp : id
         }
         if (Object.values(VIRTUAL).includes(id)) return id
-        if (shaders && /[?&](sdf|points)(&|$)/.test(id)) {
+        if (shaders && /[?&](sdf|points)(?:[=&]|$)/.test(id)) {
           const resolved = await this.resolve(id, importer, { ...opts, skipSelf: true })
           if (resolved && assetQuery(resolved.id)) return ASSET_PREFIX + resolved.id
         }
@@ -366,7 +444,7 @@ export default function modulato(options = {}) {
         }
         return `export default ${JSON.stringify(parsed)}\n`
       }
-      if (id === VIRTUAL.actions) return generateActions(pagesDir, relPrefix(root, pagesDir))
+      if (id === VIRTUAL.actions) return generateActions(pagesDir, relPrefix(root, pagesDir), this)
       if (id === VIRTUAL.breakpoints)
         return extractConfigStringMap(root, this, 'breakpoints').then(
           (bp) => `export default ${JSON.stringify(bp)}\n`,
@@ -492,9 +570,9 @@ export default function modulato(options = {}) {
       this.info(`emitted .vercel/output (Build Output API v3)`)
     },
 
-    transform(code, id, options) {
+    async transform(code, id, options) {
       const original = code
-      const file = id.split('?')[0]
+      const file = vite.normalizePath(id.split('?')[0])
 
       // Shader files → a `Shader` object for @modulato/gpu. A query (`?raw`,
       // `?url`) means someone asked for something else; code that already
@@ -509,19 +587,16 @@ export default function modulato(options = {}) {
       // replaced with URL-only stubs (handler code and secrets never ship);
       // on the SERVER the real exports are decorated with their URLs so
       // SSR-rendered forms carry a working action attribute (no-JS support).
-      if (isServerActionFile(file, pagesDir)) {
-        const route = path
-          .relative(pagesDir, path.dirname(file))
-          .split(path.sep)
-          .join('/')
-        const stray = nonActionExports(code)
+      const pageRel = resolvePageRel(file, pagesDir, realPagesDir)
+      if (pageRel !== null && endsWithPath(`/${pageRel}`, '/server.ts')) {
+        const route = path.posix.dirname(pageRel)
+        const { exports, stray } = await inspectServerActions(code, file, this)
         if (stray.length)
           throw new Error(
             `[modulato] pages/${route}/server.ts may only export actions (\`export const name = action(...)\`) and types — found ${stray
               .map((line) => `\`${line}\``)
               .join(', ')}. Every export here is swapped for an action stub in the browser, so anything else arrives there as the wrong value. Move it to another module and import it.`,
           )
-        const exports = scanActionExports(code)
         if (options?.ssr) {
           const decorations = exports
             .map(
@@ -560,11 +635,12 @@ export default function modulato(options = {}) {
       // documented order. If it runs first there is no `jsxDEV` import to
       // rewrite yet and the attribute is simply absent — a missing debugging
       // aid, not a broken build.
+      const relToRoot = relativeIfUnder(file, root, realRoot)
       if (
         isServe &&
         sourceAttribute &&
-        isUnder(file, root) &&
-        !file.includes('node_modules') &&
+        relToRoot !== null &&
+        !file.toLowerCase().includes('/node_modules/') &&
         code.includes('react/jsx-dev-runtime')
       ) {
         // Only the import specifier — not the same string appearing in, say,
@@ -587,11 +663,11 @@ export default function modulato(options = {}) {
       // object, so file edits reach mounted animations without a reload.
       if (
         isServe &&
-        isUnder(file, root) &&
-        !file.includes('node_modules') &&
-        (file.endsWith('/motion.ts') || file.endsWith('.motion.ts'))
+        relToRoot !== null &&
+        !file.toLowerCase().includes('/node_modules/') &&
+        (endsWithPath(file, '/motion.ts') || endsWithPath(file, '.motion.ts'))
       ) {
-        const rel = `/${path.relative(root, file).split(path.sep).join('/')}`
+        const rel = `/${relToRoot}`
         return {
           code: [
             code,
@@ -620,9 +696,16 @@ export default function modulato(options = {}) {
       // later Saves back to.
       // The basename test comes first: transform() runs for every module in the
       // graph, and tokenFile() stats the disk.
+      const base = path.posix.basename(file)
       const typeId =
-        isServe && path.basename(file) === 'type.ts' ? tokenFile(root, 'type') : null
-      if (typeId && file === abs(root, typeId.slice(1))) {
+        isServe && (CASE_INSENSITIVE_FS ? base.toLowerCase() === 'type.ts' : base === 'type.ts')
+          ? tokenFile(root, 'type')
+          : null
+      if (
+        typeId &&
+        (samePath(file, abs(root, typeId.slice(1))) ||
+          (realRoot && samePath(file, abs(realRoot, typeId.slice(1)))))
+      ) {
         return {
           code: [
             code,
@@ -638,8 +721,14 @@ export default function modulato(options = {}) {
       // Dev: the site's color.ts self-registers and self-accepts HMR, exactly
       // as type.ts does above.
       const colorId =
-        isServe && path.basename(file) === 'color.ts' ? tokenFile(root, 'color') : null
-      if (colorId && file === abs(root, colorId.slice(1))) {
+        isServe && (CASE_INSENSITIVE_FS ? base.toLowerCase() === 'color.ts' : base === 'color.ts')
+          ? tokenFile(root, 'color')
+          : null
+      if (
+        colorId &&
+        (samePath(file, abs(root, colorId.slice(1))) ||
+          (realRoot && samePath(file, abs(realRoot, colorId.slice(1)))))
+      ) {
         return {
           code: [
             code,
@@ -656,7 +745,7 @@ export default function modulato(options = {}) {
       // `undefined` means "unchanged", which would throw away a jsx-dev-runtime
       // rewrite made above. Hand back the code whenever it actually moved.
       const rewritten = code === original ? undefined : { code, map: null }
-      if (!isUnder(file, pagesDir) || !file.endsWith('/page.tsx')) return rewritten
+      if (pageRel === null || !endsWithPath(`/${pageRel}`, '/page.tsx')) return rewritten
       const styles = `${path.posix.dirname(file)}/styles.scss`
       if (!fs.existsSync(styles)) return rewritten
       return { code: `import ${JSON.stringify(styles)}\n${code}`, map: null }
@@ -718,18 +807,22 @@ export default function modulato(options = {}) {
       server.middlewares.use('/__modulato/replay', (req, res, next) => {
         if (req.method !== 'POST') return next()
         if (refuseCrossSite(req, res)) return
-        let raw = ''
+        const chunks = []
+        let total = 0
         let aborted = false
         req.on('data', (chunk) => {
-          raw += chunk
-          if (raw.length > 65_536) {
+          const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+          total += buf.length
+          if (total > 65_536) {
             aborted = true
             req.pause()
             req.removeAllListeners('data')
             res.statusCode = 413
             res.setHeader('content-type', 'application/json')
             res.end('{"ok":false,"error":"payload too large"}')
+            return
           }
+          chunks.push(buf)
         })
         req.on('error', () => {
           if (aborted || res.writableEnded) return
@@ -741,6 +834,7 @@ export default function modulato(options = {}) {
         req.on('end', () => {
           if (aborted) return
           try {
+            const raw = Buffer.concat(chunks).toString('utf8')
             const data = JSON.parse(raw || '{}')
             server.ws.send({ type: 'custom', event: 'modulato:remote', data })
             res.setHeader('content-type', 'application/json')
@@ -786,7 +880,7 @@ export default function modulato(options = {}) {
               const entry = await server.ssrLoadModule(VIRTUAL.serverEntry)
               return await entry.handleActionNode(req, res)
             }
-            if (req.method !== 'GET') return next()
+            if (req.method !== 'GET' && req.method !== 'HEAD') return next()
             const url = req.originalUrl ?? req.url ?? '/'
             // Fall through for requests Vite's own middleware owns — assets,
             // HMR, module transforms — and serve everything else as a page.
@@ -821,11 +915,12 @@ export default function modulato(options = {}) {
                 abs(pagesDir, routeId, 'page.tsx'),
               ])
               if (css) {
-                const closeHead = html.lastIndexOf('</head>')
+                const anchor = html.indexOf('<script type="application/json" id="__MODULATO_DATA__">')
+                const insertAt = anchor !== -1 ? anchor : html.indexOf('</head>')
                 withCss =
-                  closeHead === -1
+                  insertAt === -1
                     ? html
-                    : `${html.slice(0, closeHead)}${css}${html.slice(closeHead)}`
+                    : `${html.slice(0, insertAt)}${css}${html.slice(insertAt)}`
               }
             }
 
@@ -836,7 +931,7 @@ export default function modulato(options = {}) {
             entry.applyHeaders(res, headers)
             res.statusCode = status
             res.setHeader('Content-Type', 'text/html; charset=utf-8')
-            res.end(transformed)
+            res.end(req.method === 'HEAD' ? undefined : transformed)
           } catch (error) {
             server.ssrFixStacktrace?.(error)
             next(error)
@@ -955,32 +1050,55 @@ function encodeRouteId(id) {
   return id.replaceAll('/', '.')
 }
 
-/**
- * Action exports from a server.ts source. By convention actions are declared
- * as `export const <name> = action(...)` (optionally with a TS type annotation)
- * — same matcher here and in the manifest, so URLs always agree.
- */
-function scanActionExports(code) {
-  return [...code.matchAll(/^export\s+const\s+([A-Za-z_$][\w$]*)(?:\s*:[^=\n]+)?\s*=/gm)].map(
-    (m) => m[1],
-  )
+function snippetFor(code, node) {
+  const raw =
+    typeof node.start === 'number' && typeof node.end === 'number'
+      ? code.slice(node.start, node.end).replace(/\s+/g, ' ').trim()
+      : node.type
+  return raw.length > 60 ? `${raw.slice(0, 57)}...` : raw
 }
 
 /**
- * The `export` lines of a server.ts that are not actions or types — the
- * contract every export there is held to, because the client build replaces
- * them ALL with action stubs. Same rule as `modulato check` (check.mjs).
+ * Inspect a `server.ts` module via AST so comments, multiline template
+ * literals, multiline type annotations, nested generics, and multi-declarator
+ * `export const a = action(...), b = action(...)` are all handled accurately.
  */
-function nonActionExports(code) {
-  return [...code.matchAll(/^export\b.*$/gm)]
-    .map((m) => m[0].trim())
-    .filter(
-      (line) =>
-        !/^export\s+const\s+[A-Za-z_$][\w$]*(?:\s*:[^=]+)?\s*=\s*action\s*(?:<[^>]*>)?\s*\(/.test(
-          line,
-        ) && !/^export\s+(?:type|interface|declare)\b/.test(line),
-    )
-    .map((line) => (line.length > 60 ? `${line.slice(0, 57)}...` : line))
+async function inspectServerActions(code, file, ctx) {
+  let js = code
+  let ast
+  try {
+    ast = ctx.parse(js)
+  } catch {
+    js = await stripTypes(code, file)
+    ast = ctx.parse(js)
+  }
+  const exports = []
+  const stray = []
+  for (const node of ast.body) {
+    if (node.type === 'ExportDefaultDeclaration' || node.type === 'ExportAllDeclaration') {
+      stray.push(snippetFor(js, node))
+      continue
+    }
+    if (node.type !== 'ExportNamedDeclaration') continue
+    if (node.source || !node.declaration) {
+      stray.push(snippetFor(js, node))
+      continue
+    }
+    if (node.declaration.type !== 'VariableDeclaration' || node.declaration.kind !== 'const') {
+      stray.push(snippetFor(js, node))
+      continue
+    }
+    for (const decl of node.declaration.declarations) {
+      const isAction =
+        decl.id?.type === 'Identifier' &&
+        decl.init?.type === 'CallExpression' &&
+        decl.init.callee?.type === 'Identifier' &&
+        decl.init.callee.name === 'action'
+      if (isAction) exports.push(decl.id.name)
+      else stray.push(snippetFor(js, node))
+    }
+  }
+  return { exports, stray }
 }
 
 /** Route ids can't contain `__` (folder names are [a-z0-9-] + brackets). */
@@ -989,26 +1107,31 @@ function actionUrl(route, name) {
 }
 
 /** Scan pagesDir for server.ts files and emit the (server-only) actions manifest. */
-function generateActions(pagesDir, pagesPrefix = '/pages') {
-  const lines = []
+async function generateActions(pagesDir, pagesPrefix = '/pages', ctx) {
+  const files = []
   const walk = (dir, prefix) => {
     if (!fs.existsSync(dir)) return
     for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!dirent.isDirectory()) continue
       const id = prefix ? `${prefix}/${dirent.name}` : dirent.name
-      const abs = path.join(dir, dirent.name)
-      const serverFile = path.join(abs, 'server.ts')
-      if (fs.existsSync(serverFile)) {
-        for (const name of scanActionExports(fs.readFileSync(serverFile, 'utf8'))) {
-          lines.push(
-            `  { id: ${JSON.stringify(`${encodeRouteId(id)}__${name}`)}, exportName: ${JSON.stringify(name)}, load: () => import(${JSON.stringify(`${pagesPrefix}/${id}/server.ts`)}) },`,
-          )
-        }
-      }
-      walk(abs, id)
+      const absDir = path.join(dir, dirent.name)
+      const serverFile = path.join(absDir, 'server.ts')
+      if (fs.existsSync(serverFile)) files.push({ id, serverFile })
+      walk(absDir, id)
     }
   }
   walk(pagesDir, '')
+  const lines = []
+  for (const { id, serverFile } of files) {
+    const raw = fs.readFileSync(serverFile, 'utf8')
+    const js = await stripTypes(raw, serverFile)
+    const { exports } = await inspectServerActions(js, serverFile, ctx)
+    for (const name of exports) {
+      lines.push(
+        `  { id: ${JSON.stringify(`${encodeRouteId(id)}__${name}`)}, exportName: ${JSON.stringify(name)}, load: () => import(${JSON.stringify(`${pagesPrefix}/${id}/server.ts`)}) },`,
+      )
+    }
+  }
   return `export const entries = [\n${lines.join('\n')}\n]\n`
 }
 
@@ -1079,15 +1202,19 @@ function generateJsxDevRuntime(root) {
   // everything the dev runtime exports.
   return [
     `import { Fragment as _Fragment, jsxDEV as _jsxDEV } from 'react/jsx-dev-runtime'`,
-    `const ROOT = ${JSON.stringify(root)}`,
+    `const ROOT = ${JSON.stringify(vite.normalizePath(root).replace(/\/+$/, ''))}`,
+    `const CI = ${JSON.stringify(CASE_INSENSITIVE_FS)}`,
+    `const ROOT_PREFIX = (CI ? ROOT.toLowerCase() : ROOT) + '/'`,
     `export const Fragment = _Fragment`,
     `export function jsxDEV(type, props, key, isStatic, source, self) {`,
     // Host elements only — a component would receive the attribute as an
     // unknown prop and either drop it or forward it to the wrong node.
     `  if (typeof type === 'string' && source && source.fileName) {`,
-    `    const file = source.fileName.startsWith(ROOT)`,
-    `      ? source.fileName.slice(ROOT.length)`,
-    `      : source.fileName`,
+    `    const norm = source.fileName.replace(/\\\\/g, '/')`,
+    `    const cmp = CI ? norm.toLowerCase() : norm`,
+    `    const file = cmp.startsWith(ROOT_PREFIX)`,
+    `      ? norm.slice(ROOT.length)`,
+    `      : norm`,
     // LINE ONLY, no column. Vite's client and SSR transforms disagree about
     // where a parenthesised JSX expression starts (an arrow body, a ternary
     // branch) — ~19% of host elements in a real project, by a delta that
@@ -1186,9 +1313,11 @@ export default async function (req, res) {
     res.end(req.method === 'HEAD' ? undefined : html)
   } catch (error) {
     console.error('[modulato] SSR failed', error)
-    res.statusCode = 500
-    res.setHeader('content-type', 'text/plain; charset=utf-8')
-    res.end('Internal Server Error')
+    if (!res.headersSent) {
+      res.statusCode = 500
+      res.setHeader('content-type', 'text/plain; charset=utf-8')
+    }
+    if (!res.writableEnded) res.end('Internal Server Error')
   }
 }
 `

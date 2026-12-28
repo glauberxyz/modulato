@@ -44,10 +44,22 @@ function send(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
+/** Serialize concurrent writes per root so rapid saves never clobber each other. */
+const writeQueues = new Map()
+function enqueueWrite(key, fn) {
+  const prev = writeQueues.get(key) ?? Promise.resolve()
+  const next = prev.then(fn, fn)
+  const tail = next.finally(() => {
+    if (writeQueues.get(key) === tail) writeQueues.delete(key)
+  })
+  writeQueues.set(key, tail)
+  return next
+}
+
 /**
  * Defense-in-depth CSRF guard for standalone middleware consumers: refuse
  * cross-site / same-site browser requests, and fall back to comparing `Origin`
- * against `Host` when `Sec-Fetch-Site` is absent.
+ * against `Host` (and TLS scheme) when `Sec-Fetch-Site` is absent.
  */
 function refuseCrossSite(req, res) {
   const site = req.headers['sec-fetch-site']
@@ -59,9 +71,22 @@ function refuseCrossSite(req, res) {
   const origin = req.headers.origin
   if (origin !== undefined) {
     try {
-      const originHost = new URL(origin).host
-      const expectedHost = req.headers['x-forwarded-host']?.split(',')[0].trim() || req.headers.host
-      if (!expectedHost || originHost !== expectedHost) {
+      const originUrl = new URL(origin)
+      const isHttp = originUrl.protocol === 'http:' || originUrl.protocol === 'https:'
+      const trustProxy =
+        process.env.MODULATO_TRUST_PROXY === '1' || process.env.MODULATO_TRUST_PROXY === 'true'
+      const rawHost =
+        (trustProxy &&
+          req.headers['x-forwarded-host']
+            ?.split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .at(-1)) ||
+        req.headers.host
+      const expectedHost = rawHost ? new URL(`http://${rawHost}`).host : null
+      const encrypted = Boolean(req.socket?.encrypted)
+      const protoOk = !encrypted || originUrl.protocol === 'https:'
+      if (!isHttp || !protoOk || !expectedHost || originUrl.host !== expectedHost) {
         send(res, 403, { ok: false, error: 'cross-origin request refused' })
         return true
       }
@@ -94,7 +119,7 @@ export function tokensMiddleware(root) {
     if (refuseCrossSite(req, res) || !requireJsonContentType(req, res)) return
     try {
       const { file, changes } = JSON.parse(await readBody(req))
-      const applied = writeTokens(normRoot, file, changes)
+      const applied = await enqueueWrite(normRoot, () => writeTokens(normRoot, file, changes))
       send(res, 200, { ok: true, applied })
     } catch (error) {
       send(res, 400, { ok: false, error: String(error?.message ?? error) })
@@ -117,7 +142,7 @@ export function renameColorMiddleware(root) {
     if (refuseCrossSite(req, res) || !requireJsonContentType(req, res)) return
     try {
       const { from, to } = JSON.parse(await readBody(req))
-      const result = renameColor(normRoot, from, to)
+      const result = await enqueueWrite(normRoot, () => renameColor(normRoot, from, to))
       send(res, 200, { ok: true, ...result })
     } catch (error) {
       send(res, 400, { ok: false, error: String(error?.message ?? error) })
@@ -168,7 +193,7 @@ export function openMiddleware(root) {
       })
     const [, file, line, column] = match
 
-    const abs = path.resolve(normRoot, file.replace(/^\/+/, ''))
+    const abs = path.resolve(normRoot, `.${path.sep}${file.replace(/^[/\\]+/, '')}`)
     // The value normally comes from our own attribute, but the endpoint is
     // reachable by anything that can see the dev server — and `--host` puts
     // that on the LAN. Opening an arbitrary file in the developer's editor is
@@ -178,14 +203,25 @@ export function openMiddleware(root) {
     const rel = path.relative(normRoot, abs).split(path.sep)
     if (rel.some((seg) => seg.startsWith('.')))
       return send(res, 403, { ok: false, error: 'refusing hidden path' })
-    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile())
-      return send(res, 404, { ok: false, error: `no such file: ${file}` })
-    // Guard against symlinks inside the project that point outside it.
-    const realRoot = fs.realpathSync(normRoot)
-    const realAbs = fs.realpathSync(abs)
-    if (!realAbs.startsWith(realRoot + path.sep))
-      return send(res, 403, { ok: false, error: 'path escapes the project root' })
+    let realAbs
+    try {
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile())
+        return send(res, 404, { ok: false, error: `no such file: ${file}` })
+      // Guard against symlinks inside the project that point outside it or to
+      // hidden files (e.g. `public/x -> ../.env`).
+      const realRoot = fs.realpathSync(normRoot)
+      realAbs = fs.realpathSync(abs)
+      if (!realAbs.startsWith(realRoot + path.sep))
+        return send(res, 403, { ok: false, error: 'path escapes the project root' })
+      const realRel = path.relative(realRoot, realAbs).split(path.sep)
+      if (realRel.some((seg) => seg.startsWith('.')))
+        return send(res, 403, { ok: false, error: 'refusing hidden path' })
+    } catch (error) {
+      if (error?.code === 'ENOENT')
+        return send(res, 404, { ok: false, error: `no such file: ${file}` })
+      return send(res, 403, { ok: false, error: 'could not resolve path' })
+    }
 
-    send(res, 200, { ok: true, file: `${abs}:${line}:${column ?? 1}` })
+    send(res, 200, { ok: true, file: `${realAbs}:${line}:${column ?? 1}` })
   }
 }

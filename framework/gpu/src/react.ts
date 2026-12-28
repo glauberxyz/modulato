@@ -38,6 +38,11 @@ export function useGpu<T>(
     if (!element) return undefined
     let alive = true
     let gpu: Gpu | null = null
+    const release = () => {
+      const current = gpu
+      gpu = null
+      current?.dispose()
+    }
     void createGpu(element, options)
       .then(async (created) => {
         if (!created) return
@@ -46,11 +51,11 @@ export function useGpu<T>(
         try {
           const value = await latest.current(created)
           // Unmounted while an async setup ran: what it built goes with the surface.
-          if (!alive) return created.dispose()
+          if (!alive) return release()
           result.current = value
         } catch (err) {
           console.error('[modulato/gpu] useGpu setup failed', err)
-          if (!alive) created.dispose()
+          if (!alive) release()
         }
       })
       .catch((err) => {
@@ -59,7 +64,7 @@ export function useGpu<T>(
     return () => {
       alive = false
       result.current = null
-      gpu?.dispose()
+      release()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)

@@ -150,6 +150,7 @@ export async function createGpu(canvas: HTMLCanvasElement, options: GpuOptions =
   }
   live.add(registration)
 
+  let disposed = false
   return {
     backend: chosen,
     canvas,
@@ -165,6 +166,7 @@ export async function createGpu(canvas: HTMLCanvasElement, options: GpuOptions =
     },
     pass: (o) => b.pass(o),
     clear: () => {
+      if (disposed) return
       if (surface.resize()) b.resized()
       b.clear()
       surface.dirty = false
@@ -172,11 +174,14 @@ export async function createGpu(canvas: HTMLCanvasElement, options: GpuOptions =
     texture: (s, o) => b.texture(s, o),
     target: (o) => b.target(o),
     resize() {
+      if (disposed) return false
       const changed = surface.resize()
       if (changed) b.resized()
       return changed
     },
     dispose() {
+      if (disposed) return
+      disposed = true
       observer.disconnect()
       live.delete(registration)
       b.dispose()

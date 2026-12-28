@@ -2,15 +2,25 @@ import { matchRoute } from './matcher'
 import type { ConfigModule, ContentSource, Entry, LoadArgs, RouteDef } from './types'
 
 /**
- * A loader is called ONCE and its result kept: every later navigation reuses
- * the same object, so the chunk is fetched once and `load()` sees a stable
- * snapshot rather than a fresh parse per navigation.
+ * A loader is called ONCE per source function and its result kept: every later
+ * navigation reuses the same promise/object, so concurrent callers deduplicate
+ * and passing a different source loader never returns stale data.
  */
-let cached: Record<string, unknown> | null = null
+const contentCache = new WeakMap<
+  () => Promise<Record<string, unknown>>,
+  Promise<Record<string, unknown>>
+>()
 async function resolveContent(source: ContentSource): Promise<Record<string, unknown>> {
   if (typeof source !== 'function') return source
-  cached ??= await source()
-  return cached
+  let pending = contentCache.get(source)
+  if (!pending) {
+    pending = source().catch((err) => {
+      contentCache.delete(source)
+      throw err
+    })
+    contentCache.set(source, pending)
+  }
+  return pending
 }
 
 /**
@@ -34,13 +44,13 @@ export async function resolveEntry(
     match.route.page(),
     match.route.config ? match.route.config() : Promise.resolve<ConfigModule>({}),
   ])
-  // The runtime passes the snapshot as plain data; its typed shape
-  // (ModulatoContent) is the app's business via generated augmentation.
-  // The snapshot is only touched when this route has to RUN its `load()` —
-  // which is never on first paint, where SSR already sent the props. So a
-  // `content` given as a loader stays unfetched until the first client
-  // navigation, and the initial page never pays for it.
-  const snapshot = cfg.load && props === undefined ? await resolveContent(content) : {}
+  // The snapshot is only touched when this route has to run `load()` or
+  // `meta()` — which is never on first paint, where SSR already sent props and
+  // head metadata. So a `content` given as a loader stays unfetched until the
+  // first client navigation, and pages with `meta({ content })` but no `load()`
+  // still receive the real content snapshot.
+  const snapshot =
+    (cfg.load || cfg.meta) && props === undefined ? await resolveContent(content) : {}
   const loadArgs: LoadArgs = {
     params: match.params,
     path: pathname,

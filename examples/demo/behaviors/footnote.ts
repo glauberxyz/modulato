@@ -11,7 +11,9 @@ export default enhance('.movement__p, .plate__note', ({ element }) => {
   const targets: Text[] = []
   let node = walker.nextNode()
   while (node) {
-    if (node.textContent && YEAR.test(node.textContent)) targets.push(node as Text)
+    const parent = node.parentElement
+    if (!parent?.closest('.year') && node.textContent && YEAR.test(node.textContent))
+      targets.push(node as Text)
     YEAR.lastIndex = 0
     node = walker.nextNode()
   }

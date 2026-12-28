@@ -42,8 +42,11 @@ export const COLOR_STYLE_ID = '__modulato-color'
 
 /** A CSS identifier fragment — variable names are built from author keys. */
 const safeKey = (key: string) => key.replace(/[^a-zA-Z0-9_-]/g, '-')
-/** Strip characters that could close a CSS declaration, rule block, or <style>. */
-const safeCssValue = (value: string) => value.replace(/[{};\r\n]|<\//g, '')
+/** Strip characters that could close a CSS declaration, rule block, comment, or <style>. */
+const safeCssValue = (value: string) =>
+  typeof value === 'string'
+    ? value.replace(/\/\*|\*\/|[<>{};\\\r\n]/g, '')
+    : ''
 
 /**
  * Generate the palette's `:root` block.
@@ -89,12 +92,18 @@ function paint(spec: ColorSpec | null): void {
  * no-op. In dev it registers the tokens and repaints on every registry edit,
  * which is what turns a swatch in the overlay into a change on the page.
  */
+let unsubscribeColors: (() => void) | null = null
+
 export function initColors(spec: ColorSpec | null | undefined): void {
   const tokens = spec ?? null
   paint(tokens)
   if (!DEV || typeof window === 'undefined' || !tokens) return
   colorRegistry.register(colorFile, tokens)
-  colorRegistry.subscribe(() => paint(tokens))
+  unsubscribeColors?.()
+  unsubscribeColors = colorRegistry.subscribe(() => {
+    const live = colorRegistry.list().find((entry) => entry.file === colorFile)?.tokens
+    paint((live as ColorSpec | undefined) ?? tokens)
+  })
 }
 
 /**

@@ -616,7 +616,11 @@ async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Pro
           planeSize: [rect.width * scale, rect.height * scale],
           imageSize: size,
           imageToSize: to ? [to.width, to.height] : size,
-          planeRadius: (parseFloat(style.borderTopLeftRadius) || 0) * scale,
+          planeRadius: (() => {
+            const raw = style.borderTopLeftRadius
+            const num = parseFloat(raw) || 0
+            return raw.endsWith('%') ? (num / 100) * Math.min(rect.width, rect.height) * scale : num * scale
+          })(),
           planeFit: fitOf(style),
           planePointer: pointer,
           planeMorph: 0,
@@ -629,7 +633,10 @@ async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Pro
 
     const items: Item[] = []
     for (const a of attached.values()) {
-      if (!a.pass || !a.textureReady || a.failed) continue
+      if (!a.pass || !a.pass.ready || !a.textureReady || a.failed) {
+        if (a.pass && !a.pass.ready) hide(a, false)
+        continue
+      }
       // Hidden or off screen, the element stays hidden — it is on the GPU's
       // side of the line until it detaches.
       hide(a, true)
@@ -718,7 +725,9 @@ async function buildStage(canvas: HTMLCanvasElement, options: StageOptions): Pro
     gpu!.clear()
     for (const { item, clip, factor } of draws) {
       const pass = item.a.pass!
-      if (item.imageTo) pass.texture('imageTo', item.imageTo)
+      // Always update `imageTo` (including `null` to clear a disposed flight
+      // destination texture when the source plane has no texture of its own).
+      pass.texture('imageTo', item.imageTo)
       pass.set(item.values).set('planeOpacity', item.look.opacity * factor).draw({ rect: item.rect, clip })
     }
   }

@@ -29,5 +29,11 @@ export function onPrepare(fn: (incoming: HTMLElement) => void): () => void {
 
 /** @internal Called by the router inside the PREPARE layout effect. */
 export function runPrepare(incoming: HTMLElement): void {
-  for (const fn of [...prepareCallbacks]) fn(incoming)
+  for (const fn of [...prepareCallbacks]) {
+    try {
+      fn(incoming)
+    } catch (error) {
+      console.error('[modulato] onPrepare callback failed', error)
+    }
+  }
 }

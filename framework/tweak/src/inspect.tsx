@@ -84,7 +84,8 @@ export function Inspect() {
       const res = await fetch(`/__modulato/open?at=${encodeURIComponent(at)}`)
       const body = (await res.json()) as { ok: boolean; file?: string; error?: string }
       if (!body.ok || !body.file) throw new Error(body.error ?? `HTTP ${res.status}`)
-      await fetch(`/__open-in-editor?file=${encodeURIComponent(body.file)}`)
+      const openRes = await fetch(`/__open-in-editor?file=${encodeURIComponent(body.file)}`)
+      if (!openRes.ok) throw new Error(`editor launch failed (HTTP ${openRes.status})`)
       setNote(at)
     } catch (error) {
       setNote(`could not open: ${error instanceof Error ? error.message : String(error)}`)
